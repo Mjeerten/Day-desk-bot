@@ -186,7 +186,8 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
                     why.append(tag.split(" ")[0].replace("OPEN", "LEFT OPEN"))
                 rows.append(f"  {r.date} {r.strat}  broker {r.pts:+7.1f}  bot {r.pts_bot:+7.1f}  {tag}".replace("nan", "  -  "))
             done = g[g.how.notna() & (g.how != "open") & g.pts_bot.notna()]
-            done = done[[(d, broker, k) not in ok_set for d, k in zip(done.date, done.strat)]]   # explained: out of the week gap
+            keep = np.array([(d, broker, k) not in ok_set for d, k in zip(done.date, done.strat)], dtype=bool)
+            done = done[keep]   # explained: out of the week gap (a bool array: an empty list would pick columns)
             diff = (done.pts - done.pts_bot).sum()
             if abs(diff) > WEEK_GAP:
                 why.append(f"week gap {diff:+.0f}")

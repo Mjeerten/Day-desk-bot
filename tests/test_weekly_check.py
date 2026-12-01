@@ -26,3 +26,13 @@ def test_parse_and_judge():
     assert "EXTRA" in txt and "NOT CLEAN" in txt          # the second sweep
     txt = w.check(t.iloc[:2], bot, ev, set(), "2026-11-16")
     assert "-> CLEAN" in txt                               # SM gap 66 < 100, sweep +1.5
+
+
+def test_week_without_finished_trades_does_not_crash():
+    """1 Dec 2026: a week with only an open trade left `done` empty; an empty list then picked columns -> crash."""
+    ev = w.parse(LOG)
+    t = w.trades(w.parse(LOG.splitlines()[0] + "\n"))     # one open trade, no close
+    bot = pd.DataFrame(dict(date=["2026-11-19"], strat=["P"], side=[1], pts=[-328.4]))
+    bot["n"] = 0
+    txt = w.check(t, bot, ev, set(), "2026-11-16")
+    assert "IG demo" in txt
