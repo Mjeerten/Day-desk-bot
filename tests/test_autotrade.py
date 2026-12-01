@@ -217,3 +217,52 @@ def test_steady_shift_keeps_only_the_last_samples():
         assert len(st["offsets"]) == at.OFF_N and st["offsets"][-1] == 5.0
     finally:
         at.index_now(None)
+
+
+def test_refused_order_keeps_the_trade_opened_before_it(ig, monkeypatch):
+    """1 Dec 2026: Capital.com refused the sweep's target (too close) after the noise band had opened in the same run;
+    the error skipped saving the state, so the bot lost the noise band trade. Now: the open trade is kept, the refused
+    target counts as reached (no problem message, no retry)."""
+    real = FakeIG.open
+
+    def picky(self, epic, direction, size, level, stop, limit, ref):
+        if direction == "SELL":
+            raise RuntimeError('Capital.com POST /positions: HTTP 400 {"errorCode":"error.invalid.takeprofit.maxvalue: 1"}')
+        return real(self, epic, direction, size, level, stop, limit, ref)
+
+    monkeypatch.setattr(FakeIG, "open", picky)
+    said = []
+    monkeypatch.setattr(at, "notify", lambda *a, **k: said.append(a))
+    n = dict(ref="N2612011000", side=1, entry=28000.0, t_in=t("10:00", "2026-12-01"), stop=28000 * 0.997, target=None)
+    s = dict(ref="S2612011000", side=-1, entry=28000.0, t_in=t("10:00", "2026-12-01"), stop=28040.0, target=27960.0)
+    at.want("N", [n], 28000.0)
+    at.want("S", [s], 28000.0)
+    at.flush(1000, t("10:00", "2026-12-01"))
+    tr = at.load("demo")["trades"]
+    assert tr["N2612011000"]["status"] == "open"
+    assert tr["S2612011000"]["status"] == "skipped_target_passed"
+    assert not any("problem" in str(a[0]) for a in said)
+
+
+def test_retry_skips_when_target_now_reached(ig, monkeypatch):
+    """1 Dec 2026: IG's sweep short was retried at a fresh quote 8 points from its target (risk 47): skip instead."""
+    seen = []
+    real_market = FakeIG.market
+
+    def moving(self, epic):
+        d = real_market(self, epic)
+        b = 28292.0 if seen else 28300.0             # the price runs toward the target while the order travels
+        d["snapshot"].update(bid=b, offer=b + 1)
+        return d
+
+    def jumpy(self, epic, direction, size, level, stop, limit, ref):
+        seen.append(level)
+        return {"dealStatus": "REJECTED", "reason": "LIMIT_ORDER_WRONG_SIDE_OF_MARKET"}
+
+    monkeypatch.setattr(FakeIG, "market", moving)
+    monkeypatch.setattr(FakeIG, "open", jumpy)
+    w = dict(ref="S2612011000", side=-1, entry=28300.0, t_in=t("10:00", "2026-12-01"), stop=28340.0, target=28290.0)
+    at.want("S", [w], 28300.5)
+    at.flush(1000, t("10:00", "2026-12-01"))
+    assert len(seen) == 1                            # first try only: the retry quote is 2 points from the target
+    assert at.load("demo")["trades"]["S2612011000"]["status"] == "skipped_target_passed"

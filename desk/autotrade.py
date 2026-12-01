@@ -421,17 +421,32 @@ def _flush(m, stake, now, broker="ig"):
                 continue
             lvl = px + SLIP if w["side"] == 1 else px - SLIP
             if m in SEND:
-                c = ig.open(EPIC_, "BUY" if w["side"] == 1 else "SELL", size, lvl, stop, tgt, f"{ref}-{int(time.time()) % 100000}")
-                if "WRONG_SIDE_OF_MARKET" in str(c.get("reason")):
-                    # the price ran more than SLIP points past our limit while the order travelled (6 Nov, noise
-                    # band at 10:00): one retry right away at a fresh quote, if the stop is still far enough
-                    s2 = ig.market(EPIC_)["snapshot"]
-                    px = float(s2["offer"] if w["side"] == 1 else s2["bid"])
-                    lvl = px + SLIP if w["side"] == 1 else px - SLIP
-                    print(f"[{broker}] {ref}: price moved past the limit, retry at {px}")
-                    if stop is None or w["side"] * (px - stop) >= min_dist:
-                        c = ig.open(EPIC_, "BUY" if w["side"] == 1 else "SELL", size, lvl, stop, tgt,
-                                    f"{ref}-{int(time.time()) % 100000 + 1}")
+                try:
+                    c = ig.open(EPIC_, "BUY" if w["side"] == 1 else "SELL", size, lvl, stop, tgt,
+                                f"{ref}-{int(time.time()) % 100000}")
+                    if "WRONG_SIDE_OF_MARKET" in str(c.get("reason")):
+                        # the price ran more than SLIP points past our limit while the order travelled (6 Nov, noise
+                        # band at 10:00): one retry right away at a fresh quote, if stop and target are still far enough
+                        s2 = ig.market(EPIC_)["snapshot"]
+                        px = float(s2["offer"] if w["side"] == 1 else s2["bid"])
+                        lvl = px + SLIP if w["side"] == 1 else px - SLIP
+                        print(f"[{broker}] {ref}: price moved past the limit, retry at {px}")
+                        if tgt is not None and w["side"] * (tgt - px) < min_dist:
+                            st["trades"][ref] = dict(strat=strat, side=w["side"], status="skipped_target_passed", day=today)
+                            print(f"[{broker}] {ref}: target {tgt} already reached at {px}")
+                            continue
+                        if stop is None or w["side"] * (px - stop) >= min_dist:
+                            c = ig.open(EPIC_, "BUY" if w["side"] == 1 else "SELL", size, lvl, stop, tgt,
+                                        f"{ref}-{int(time.time()) % 100000 + 1}")
+                except Exception as err:  # noqa
+                    # one refused order must not lose this run's other trades (1 Dec 2026: Capital.com refused the
+                    # sweep's target as too close after the noise band had opened; the error skipped saving the state)
+                    if "takeprofit" in str(err).lower():
+                        st["trades"][ref] = dict(strat=strat, side=w["side"], status="skipped_target_passed", day=today)
+                        print(f"[{broker}] {ref}: target {tgt} too close to the price for {lab}, skipped ({err})"[:300])
+                    else:
+                        say(f"{lab}: order refused", f"{NAMES[strat]} {ref}: {err!r}"[:300] + "; tries again next run")
+                    continue
                 if c.get("dealStatus") != "ACCEPTED":
                     say(f"{lab}: order refused", f"{NAMES[strat]} {ref}: {c.get('reason')}; tries again next run")
                     continue
