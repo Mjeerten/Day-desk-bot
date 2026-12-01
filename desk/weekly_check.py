@@ -20,9 +20,11 @@ The yen week has no bot paper log: listed per broker, not judged.
 Run: python -m desk.weekly_check [--fetch] [--since YYYY-MM-DD]
 """
 import argparse
+import io
 import json
 import os
 import re
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -31,6 +33,7 @@ import requests
 REPO = "Mjeerten/day-desk-bot"
 TRADE_GAP, WEEK_GAP = 100.0, 200.0
 RUNS = ("day bot", "fast runner")        # since 27 Nov the fast runner places most orders in the session
+MISSING = []                              # logs fetch() could not read (rate limit, expired): the report says so
 START = "2026-11-23"                      # first week with every 19-20 Nov fix live
 CODES = {"noise band": "N", "overnight sweep": "S", "IBS": "I", "Monday dip": "M", "Session Momentum": "P",
          "Overnight Bias ORB": "O"}
@@ -92,16 +95,28 @@ def fetch(since, token=None):
         page += 1
     ev = []
     for run in runs:
-        # per finished job: the fast runner's run lasts until ~22:15 UTC (after the evening check), but each one-hour
-        # part's log can be read as soon as that part is done
-        jobs = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs/{run['id']}/jobs", headers=h, timeout=30,
-                            params=dict(per_page=100)).json().get("jobs", [])
-        for job in jobs:
-            if job.get("status") != "completed":
+        if run.get("status", "completed") == "completed":      # one zip per finished run
+            z = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs/{run['id']}/logs", headers=h, timeout=60)
+            if z.status_code != 200:
+                MISSING.append(f"run {run['id']}: HTTP {z.status_code}")     # shown on top of the report
                 continue
-            z = requests.get(f"https://api.github.com/repos/{REPO}/actions/jobs/{job['id']}/logs", headers=h, timeout=60)
-            if z.status_code == 200:
-                ev += parse(z.content.decode("utf-8", "replace"))
+            with zipfile.ZipFile(io.BytesIO(z.content)) as f:
+                names = [n for n in f.namelist() if "/" not in n] or f.namelist()
+                ev += parse("\n".join(f.read(n).decode("utf-8", "replace") for n in names))
+            continue
+        # a run still going (the fast runner lasts until ~22:15 UTC, after the evening check): its finished parts
+        r = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs/{run['id']}/jobs", headers=h, timeout=30,
+                         params=dict(per_page=100))
+        if r.status_code != 200:
+            MISSING.append(f"run {run['id']} jobs: HTTP {r.status_code}")
+            continue
+        for job in r.json().get("jobs", []):
+            if job.get("status") == "completed":
+                z = requests.get(f"https://api.github.com/repos/{REPO}/actions/jobs/{job['id']}/logs", headers=h, timeout=60)
+                if z.status_code == 200:
+                    ev += parse(z.content.decode("utf-8", "replace"))
+                else:
+                    MISSING.append(f"job {job['id']}: HTTP {z.status_code}")
     # a run's log holds the steps both as one file and per step: keep each event once
     seen, out = set(), []
     for e in ev:
@@ -253,6 +268,9 @@ def main():
     t = trades(ev)
     t.to_csv(tp, index=False)
     txt = check(t, bot_trades(ROOT), ev, explained(ROOT), a.start)
+    if MISSING:
+        txt = (f"WARNING: {len(MISSING)} run logs could not be read, this report can show trades as missed: "
+               + "; ".join(MISSING[:5]) + "\n\n" + txt)
     open(os.path.join(ROOT, "demo_check.txt"), "w").write(txt + "\n")
     print(txt)
 

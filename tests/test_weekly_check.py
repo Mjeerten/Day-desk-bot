@@ -41,8 +41,11 @@ def test_week_without_finished_trades_does_not_crash():
 def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
     """Since 27 Nov the orders are in the fast runner's 8 part jobs; the check reads every finished part, also while the
     run is still going (the evening check runs before the fast runner ends)."""
+    import io
+    import zipfile
     line = ("2026-11-30T14:35:18.9674052Z [IG] BUY Session Momentum at 26 988.2 | IG demo: OPENED: "
             "bought 0.2 US Tech 100 (EUR 0.2 a point) on IG demo.")
+    line2 = "2026-11-30T22:01:00.1Z [IG] -EUR 38.16 (-0.38%) today | IG demo: Day result -EUR 38.16 (-0.38%)."
 
     class R:
         def __init__(self, js=None, content=b""):
@@ -53,7 +56,14 @@ def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
 
     def get(url, **kw):
         if url.endswith("/actions/runs"):
-            return R(js=dict(workflow_runs=[dict(id=1, name="fast runner"), dict(id=2, name="paper flux")]))
+            return R(js=dict(workflow_runs=[dict(id=1, name="fast runner", status="in_progress"),
+                                            dict(id=2, name="paper flux"), dict(id=3, name="day bot")]))
+        if url.endswith("/runs/3/logs"):                  # a finished run: one zip
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("0_bot.txt", line2 + "\n")
+                z.writestr("bot/2_step.txt", line2 + "\n")
+            return R(content=buf.getvalue())
         if url.endswith("/runs/1/jobs"):
             return R(js=dict(jobs=[dict(id=11, status="completed"), dict(id=12, status="in_progress")]))
         assert url.endswith("/jobs/11/logs"), url
@@ -61,7 +71,7 @@ def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
 
     monkeypatch.setattr(w.requests, "get", get)
     ev = w.fetch("2026-11-30")
-    assert len(ev) == 1 and ev[0]["kind"] == "open" and ev[0]["broker"] == "IG demo"
+    assert [e["kind"] for e in ev] == ["open", "day"] and ev[0]["broker"] == "IG demo" and not w.MISSING
 
 
 DEC1 = """\
