@@ -30,6 +30,7 @@ import requests
 
 REPO = "Mjeerten/day-desk-bot"
 TRADE_GAP, WEEK_GAP = 100.0, 200.0
+RUNS = ("day bot", "fast runner")        # since 27 Nov the fast runner places most orders in the session
 START = "2026-11-23"                      # first week with every 19-20 Nov fix live
 CODES = {"noise band": "N", "overnight sweep": "S", "IBS": "I", "Monday dip": "M", "Session Momentum": "P",
          "Overnight Bias ORB": "O"}
@@ -70,13 +71,13 @@ def parse(text):
 
 
 def fetch(since, token=None):
-    """All events of the day bot runs created since `since` (UTC date)."""
+    """All events of the day bot and fast runner runs created since `since` (UTC date)."""
     h = {"Authorization": f"Bearer {token}"} if token else {}
     runs, page = [], 1
     while True:
         r = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs", headers=h, timeout=30,
                          params=dict(per_page=100, page=page, created=f">={since}")).json()
-        got = [x for x in r.get("workflow_runs", []) if x["name"] == "day bot"]
+        got = [x for x in r.get("workflow_runs", []) if x["name"] in RUNS]
         runs += got
         if len(r.get("workflow_runs", [])) < 100:
             break
