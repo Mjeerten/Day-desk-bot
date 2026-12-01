@@ -39,17 +39,10 @@ def test_week_without_finished_trades_does_not_crash():
 
 
 def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
-    """Since 27 Nov the orders are in the fast runner's 8 part jobs; the check must read them (30 Nov looked MISSED)."""
-    import io
-    import zipfile
-
+    """Since 27 Nov the orders are in the fast runner's 8 part jobs; the check reads every finished part, also while the
+    run is still going (the evening check runs before the fast runner ends)."""
     line = ("2026-11-30T14:35:18.9674052Z [IG] BUY Session Momentum at 26 988.2 | IG demo: OPENED: "
             "bought 0.2 US Tech 100 (EUR 0.2 a point) on IG demo.")
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("0_part (5).txt", "noise\n")
-        z.writestr("3_part (3).txt", line + "\n")
-        z.writestr("part (3)/2_bot.txt", line + "\n")     # the same line per step: kept once
 
     class R:
         def __init__(self, js=None, content=b""):
@@ -61,8 +54,10 @@ def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
     def get(url, **kw):
         if url.endswith("/actions/runs"):
             return R(js=dict(workflow_runs=[dict(id=1, name="fast runner"), dict(id=2, name="paper flux")]))
-        assert url.endswith("/runs/1/logs")
-        return R(content=buf.getvalue())
+        if url.endswith("/runs/1/jobs"):
+            return R(js=dict(jobs=[dict(id=11, status="completed"), dict(id=12, status="in_progress")]))
+        assert url.endswith("/jobs/11/logs"), url
+        return R(content=(f"noise\n{line}\n{line}\n").encode())   # the same line twice: kept once
 
     monkeypatch.setattr(w.requests, "get", get)
     ev = w.fetch("2026-11-30")

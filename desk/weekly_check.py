@@ -20,11 +20,9 @@ The yen week has no bot paper log: listed per broker, not judged.
 Run: python -m desk.weekly_check [--fetch] [--since YYYY-MM-DD]
 """
 import argparse
-import io
 import json
 import os
 import re
-import zipfile
 
 import numpy as np
 import pandas as pd
@@ -94,13 +92,16 @@ def fetch(since, token=None):
         page += 1
     ev = []
     for run in runs:
-        z = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs/{run['id']}/logs", headers=h, timeout=60)
-        if z.status_code != 200:
-            continue
-        with zipfile.ZipFile(io.BytesIO(z.content)) as f:
-            names = [n for n in f.namelist() if "/" not in n] or f.namelist()
-            text = "\n".join(f.read(n).decode("utf-8", "replace") for n in names)
-        ev += parse(text)
+        # per finished job: the fast runner's run lasts until ~22:15 UTC (after the evening check), but each one-hour
+        # part's log can be read as soon as that part is done
+        jobs = requests.get(f"https://api.github.com/repos/{REPO}/actions/runs/{run['id']}/jobs", headers=h, timeout=30,
+                            params=dict(per_page=100)).json().get("jobs", [])
+        for job in jobs:
+            if job.get("status") != "completed":
+                continue
+            z = requests.get(f"https://api.github.com/repos/{REPO}/actions/jobs/{job['id']}/logs", headers=h, timeout=60)
+            if z.status_code == 200:
+                ev += parse(z.content.decode("utf-8", "replace"))
     # a run's log holds the steps both as one file and per step: keep each event once
     seen, out = set(), []
     for e in ev:
