@@ -12,6 +12,8 @@ AUTOMATION.md 'Going live').
    - no single trade more than TRADE_GAP points from the bot's (unless marked 'explained' in journal/demo_explained.txt:
      date,broker,strategy,reason - e.g. the 10-15 minute entry delay);
    - the week's points within WEEK_GAP of the bot's.
+   A bot trade the broker skipped because the price had already passed its target / stop is not 'missed'. An explained
+   line also clears a missed / left-open trade, and 'date,broker,-,reason' clears that day's problem lines (fixed bugs).
    Four clean weeks in a row on the broker that goes live = go (the owner decides).
 The yen week has no bot paper log: listed per broker, not judged.
 
@@ -41,6 +43,10 @@ CLOSE_RE = re.compile(TS + r"\[\w+\] [-+]EUR [\d.]+(?: \(about\))? \| (" + NAME 
                       r"([-+])EUR ([\d.]+) \(([-+][\d.]+) points\)")
 DAY_RE = re.compile(TS + r"\[\w+\] .*today \| (.+?): Day result")
 YEN_RE = re.compile(TS + r".*yen week CLOSED \| (.+?): (.*)$")
+# a correct skip: the price had already passed the target / stop when the order would go out (1 Dec: FTMO's sweep)
+SKIP_RE = re.compile(TS + r"\[([\w-]+)\] ([A-Z])\d{10}: target \S+ (?:already reached|too close)")
+SKIP2_RE = re.compile(TS + r"\[\w+\] (.+?): (" + NAME + r") skipped: Price .* already at its stop")
+KEYS = {"ig": "IG demo", "capital": "Capital.com demo", "capital-live": "Capital.com REAL", "ctrader": "FTMO"}
 BAD_RE = re.compile(TS + r"(.*(?:refused|not checked|problem|Traceback|not opened \((?!market closed)).*)$")
 NY = "America/New_York"
 
@@ -65,6 +71,10 @@ def parse(text):
             ev.append(dict(kind="day", utc=m[1], broker=_broker(m[2])))
         elif m := YEN_RE.match(line):
             ev.append(dict(kind="yen", utc=m[1], broker=_broker(m[2]), text=m[3][:80]))
+        elif (m := SKIP_RE.match(line)) and m[2] in KEYS:
+            ev.append(dict(kind="skip", utc=m[1], broker=KEYS[m[2]], strat=m[3]))
+        elif m := SKIP2_RE.match(line):
+            ev.append(dict(kind="skip", utc=m[1], broker=_broker(m[2]), strat=CODES[m[3]]))
         elif m := BAD_RE.match(line):
             ev.append(dict(kind="bad", utc=m[1], text=m[2][:160]))
     return ev
@@ -150,6 +160,10 @@ def explained(root):
             if line.strip() and not line.startswith("#")}
 
 
+def _ny(utc):
+    return f"{pd.Timestamp(utc, tz='UTC').tz_convert(NY):%Y-%m-%d}"
+
+
 def check(t, bot, ev, ok_set=frozenset(), since=START):
     """Report text: per broker per week the matched trades and the verdict."""
     t = t[(t.date >= since) & (t.strat.isin(list(CODES.values())))].copy()
@@ -167,7 +181,9 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
         rep = [e for e in ev if e["kind"] == "day" and e["broker"] == broker]
         rep_days = {f"{pd.Timestamp(e['utc'], tz='UTC').tz_convert(NY):%Y-%m-%d}" for e in rep}
         labels = ("IG demo:", "Capital.com demo:", "Capital.com REAL:", "FTMO")
-        bad = [e for e in ev if e["kind"] == "bad" and (broker in e["text"] or not any(x in e["text"] for x in labels))]
+        bad = [e for e in ev if e["kind"] == "bad" and (broker in e["text"] or not any(x in e["text"] for x in labels))
+               and (_ny(e["utc"]), broker, "-") not in ok_set]     # '-' in demo_explained.txt: that day's problem lines
+        skips = {(_ny(e["utc"]), e["broker"], e["strat"]) for e in ev if e["kind"] == "skip"}
         lines.append(f"=== {broker}")
         for wk, g in m.groupby("week"):
             why = []
@@ -177,13 +193,17 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
                 if pd.isna(r.pts_bot) and r.how == r.how:
                     tag = "EXTRA (bot made no such trade)"
                 elif r.how != r.how:
-                    tag = "MISSED (bot traded, broker did not)"
+                    tag = ("skipped: price already past target / stop" if (r.date, broker, r.strat) in skips
+                           else "gap explained" if (r.date, broker, r.strat) in ok_set
+                           else "MISSED (bot traded, broker did not)")
                 elif r.how == "open":
-                    tag = "OPEN on the broker, bot closed it" if r.pts_bot == r.pts_bot and r.date < last_bot else "still open"
+                    tag = ("still open" if not (r.pts_bot == r.pts_bot and r.date < last_bot)
+                           else "gap explained" if (r.date, broker, r.strat) in ok_set
+                           else "OPEN on the broker, bot closed it")
                 elif abs(r.pts - r.pts_bot) > TRADE_GAP:
                     tag = ("gap explained" if (r.date, broker, r.strat) in ok_set
                            else f"GAP {r.pts - r.pts_bot:+.0f} pts (explain or bug)")
-                if tag and not tag.startswith(("still", "gap explained")):
+                if tag and not tag.startswith(("still", "gap explained", "skipped")):
                     why.append(tag.split(" ")[0].replace("OPEN", "LEFT OPEN"))
                 rows.append(f"  {r.date} {r.strat}  broker {r.pts:+7.1f}  bot {r.pts_bot:+7.1f}  {tag}".replace("nan", "  -  "))
             done = g[g.how.notna() & (g.how != "open") & g.pts_bot.notna()]

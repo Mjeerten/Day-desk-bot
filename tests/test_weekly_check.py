@@ -67,3 +67,38 @@ def test_fetch_reads_fast_runner_matrix_logs(monkeypatch):
     monkeypatch.setattr(w.requests, "get", get)
     ev = w.fetch("2026-11-30")
     assert len(ev) == 1 and ev[0]["kind"] == "open" and ev[0]["broker"] == "IG demo"
+
+
+DEC1 = """\
+2026-12-01T15:00:22.1Z [IG] BUY noise band at 27 341.6 | FTMO: OPENED: bought 0.12 US Tech 100 (EUR 0.12 a point) on FTMO.
+2026-12-01T15:00:22.2Z [ctrader] S2612011000: target 27339.3 already reached at 27337.62
+2026-12-01T15:06:00.1Z [IG] -EUR 5.50 (about) | noise band stop hit | FTMO: Result about -EUR 5.50 (-45.8 points).
+2026-12-01T15:00:22.3Z [CAP] BUY noise band at 27 337.1 | Capital.com demo: OPENED: bought 0.036 US Tech 100 (EUR 0.036 a point) on Capital.com demo.
+2026-12-01T15:00:22.4Z [CAP] Capital.com demo: problem: Automatic orders skipped this run: RuntimeError('HTTP 400 takeprofit')
+2026-12-01T15:05:22.0Z [capital] S2612011000: target 27337.8 already reached at 27261.7
+2026-12-01T15:05:22.1Z [CAP] Capital.com demo: noise band skipped: Price 27263.5 is already at its stop 27294.6 (N2612011000).
+2026-12-01T22:01:00.1Z [IG] -EUR 5.50 (-0.06%) today | FTMO: Day result -EUR 5.50 (-0.06%).
+2026-12-01T22:01:00.2Z [CAP] -EUR 1.60 (-0.17%) today | Capital.com demo: Day result -EUR 1.60 (-0.17%).
+"""
+
+
+def test_correct_skip_is_not_missed_and_explained_bug_is_cleared():
+    """1 Dec 2026: FTMO skipped the sweep (target already reached) = correct; Capital.com lost its noise band trade by
+    a bot bug (fixed) and wrote a problem line: explained in demo_explained.txt."""
+    ev = w.parse(DEC1)
+    assert [e["kind"] for e in ev].count("skip") == 3
+    t = w.trades(ev)
+    bot = pd.DataFrame(dict(date=["2026-12-01"] * 2, strat=["N", "S"], side=[1, -1], pts=[-84.0, 37.0]))
+    bot["n"] = bot.groupby(["date", "strat"]).cumcount()
+    txt = w.check(t, bot, ev, set(), "2026-11-30")
+    ftmo = txt.split("=== FTMO")[1]
+    assert "skipped: price already past target" in ftmo and "-> CLEAN" in ftmo
+    cap = txt.split("=== Capital.com demo")[1].split("===")[0]
+    assert "NOT CLEAN: 1 problem lines" in cap and "MISSED" not in cap
+    bot2 = pd.concat([bot, pd.DataFrame(dict(date=["2026-12-02"], strat=["I"], side=[1], pts=[0.0], n=[0]))])
+    cap = w.check(t, bot2, ev, set(), "2026-11-30").split("=== Capital.com demo")[1].split("===")[0]
+    assert "OPEN on the broker, bot closed it" in cap            # the trade the bot lost, from the next day on
+    ok = {("2026-12-01", "Capital.com demo", "N"), ("2026-12-01", "Capital.com demo", "-")}
+    cap = w.check(t, bot2, ev, ok, "2026-11-30").split("=== Capital.com demo")[1].split("===")[0]
+    assert "problem lines" not in cap and "LEFT" not in cap and "2026-12-01 N" in cap
+    assert "2026-12-01 N  broker    +  -    bot   -84.0  gap explained" in cap
