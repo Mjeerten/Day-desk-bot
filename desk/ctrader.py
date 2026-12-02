@@ -175,7 +175,7 @@ class FTMO:
             ok = [a for a in ok if str(a["ctidTraderAccountId"]).endswith(want) or str(a.get("traderLogin", "")).endswith(want)]
         if not ok:
             raise RuntimeError("no FTMO or demo account on this token: refusing to trade")
-        a = ok[-1]                        # the newest (a bought challenge comes after the trial)
+        a = max(ok, key=lambda x: int(x["ctidTraderAccountId"]))   # the newest (highest id: a new trial / challenge)
         self.acc = a["ctidTraderAccountId"]
         self.c = CTrader(live=bool(a.get("isLive")))
         self.c.app_auth()
