@@ -111,6 +111,10 @@ def _run(m, stake, now, broker="ig"):
     ig = at.client(B, mod)
     at.safe(B, mod, ig, m)
     sess = ig.login()
+    fresh = at.new_account(st, ig, broker)
+    if fresh is not st:                  # another account now (new FTMO trial): its yen week starts at the next switch
+        at.save(fresh, m, broker)
+        return
     if "month_x" in B:                   # real account: plan leverage x the balance at the month's first run
         info = sess.get("accountInfo", {})
         eq = float(info.get("balance") or 0) + float(info.get("profitLoss") or 0)

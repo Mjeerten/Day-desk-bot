@@ -111,12 +111,33 @@ class CTrader:
             pass
 
 
+_SECRET = None                       # the CTRADER_ACCESS_TOKEN secret as the run started (before the cache replaces it)
+
+
+def _fp(tok):
+    import hashlib
+    return hashlib.sha256((tok or "").encode()).hexdigest()[:12]
+
+
 def _load_tokens():
+    """Renewed tokens from the bot cache, unless the secret was replaced since (new login, e.g. a new FTMO account):
+    then the new secret wins (2 Dec 2026)."""
+    global _SECRET
+    if _SECRET is None:
+        _SECRET = os.environ.get("CTRADER_ACCESS_TOKEN", "")
     try:
         with open(TOKEN_FILE, encoding="utf-8") as f:
-            return json.load(f)
+            tok = json.load(f)
     except (OSError, ValueError):
         return {}
+    if "from" not in tok:                # cache from before this check: belongs to the current secret
+        tok["from"] = _fp(_SECRET)
+        with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+            json.dump(tok, f)
+    if tok["from"] != _fp(_SECRET):
+        print("[ctrader] token secrets replaced: using them, not the cached pair")
+        return {}
+    return tok
 
 
 class FTMO:
@@ -141,7 +162,8 @@ class FTMO:
             r = probe.refresh()           # access token expired: new pair, kept in the bot cache
             os.makedirs(os.path.dirname(TOKEN_FILE) or ".", exist_ok=True)
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-                json.dump({"access": r["accessToken"], "refresh": r["refreshToken"], "at": time.time()}, f)
+                json.dump({"access": r["accessToken"], "refresh": r["refreshToken"], "at": time.time(),
+                           "from": _fp(_SECRET)}, f)
             os.environ["CTRADER_ACCESS_TOKEN"], os.environ["CTRADER_REFRESH_TOKEN"] = r["accessToken"], r["refreshToken"]
             print("[ctrader] access token renewed (kept in the bot cache)")
             probe.token = r["accessToken"]

@@ -221,3 +221,31 @@ def test_ftmo_max_loss_and_target_stop_new_trades(env, tmp_path, capsys):
         assert "N2611181000" not in autotrade.load("dry", k)["trades"]
     out = capsys.readouterr().out
     assert "8% below the start" in out and "profit target 10% reached" in out
+
+
+def test_replaced_token_secret_beats_the_cached_pair(env, tmp_path):
+    """2 Dec 2026: a new FTMO trial needs a new login; the bot cache must not keep using the old pair."""
+    p = tmp_path / "tok.json"
+    env.setattr(ctrader, "_SECRET", None)
+    p.write_text(json.dumps({"access": "old", "refresh": "oldr"}))        # cache from before the check
+    assert ctrader._load_tokens()["access"] == "old"                       # same secret: the cache is used
+    assert json.loads(p.read_text())["from"] == ctrader._fp("x")
+    env.setattr(ctrader, "_SECRET", None)
+    env.setenv("CTRADER_ACCESS_TOKEN", "new-secret")                     # the owner replaced the secrets
+    assert ctrader._load_tokens() == {}
+
+
+def test_new_ftmo_account_starts_a_fresh_state(env, tmp_path):
+    """The old trial's open yen week and start balance are dropped when the bot lands on another account."""
+    fake(env, accounts=[{"ctidTraderAccountId": 9601, "isLive": True, "brokerTitleShort": "FTMO Platform"}])
+    env.setattr(autotrade, "CT_STATE", str(tmp_path / "ct-{mode}.json"))
+    env.setattr(autotrade, "_wants", {})
+    autotrade.save({"trades": {"P2612010935": {"status": "open", "strat": "P", "deal": 5}}, "day": {},
+                    "yen": {"Y261130L": {"status": "open"}}, "start_balance": 10000.0, "account": "9592"}, "dry", "ctrader")
+    now = pd.Timestamp("2026-12-02 10:05", tz="America/New_York")
+    autotrade._flush("dry", 1000.0, now, "ctrader")
+    st = autotrade.load("dry", "ctrader")
+    assert st["account"] == "9601" and "yen" not in st and st["trades"] == {}
+    assert st["start_balance"] == pytest.approx(9974.5)
+    autotrade._flush("dry", 1000.0, now, "ctrader")                        # same account next run: kept
+    assert autotrade.load("dry", "ctrader")["start_balance"] == pytest.approx(9974.5)

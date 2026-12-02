@@ -168,6 +168,20 @@ def _state(m, broker):
     return ({"ig": STATE, "capital": CAP_STATE}.get(broker) or BROKERS.get(broker, {}).get("state", CT_STATE)).format(mode=m)
 
 
+def new_account(st, client, broker):
+    """A different account behind the same broker (2 Dec 2026: FTMO's free trial ended, a new one started): start a
+    fresh state (trades, yen week, start balance); the old account's positions are not ours to manage any more."""
+    acc = getattr(client, "acc", None)
+    if acc is None:
+        return st
+    acc = str(acc)
+    if st.get("account") not in (None, acc):
+        print(f"[{broker}] new account ...{acc[-3:]} (was ...{str(st['account'])[-3:]}): fresh state")
+        st = {"trades": {}, "day": {}}
+    st["account"] = acc
+    return st
+
+
 def load(m, broker="ig"):
     try:
         with open(_state(m, broker), encoding="utf-8") as f:
@@ -262,6 +276,7 @@ def _flush(m, stake, now, broker="ig"):
     if m in SEND and hasattr(ig, "ensure_hedging") and ig.ensure_hedging():
         print(f"[{broker}] hedging mode switched on (long and short positions side by side)")
     st = load(m, broker)
+    st = new_account(st, ig, broker)
     mk = ig.market(EPIC_)
     snap, rules = mk["snapshot"], mk["dealingRules"]
     bid, offer = float(snap["bid"]), float(snap["offer"])
