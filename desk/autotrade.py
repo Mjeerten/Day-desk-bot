@@ -39,6 +39,8 @@ LATE = {"N": 30, "S": 30, "I": 20, "M": 75, "P": 25, "O": 25}   # minutes after 
 NAMES = {"N": "noise band", "S": "overnight sweep", "I": "IBS", "M": "Monday dip", "P": "Session Momentum", "O": "Overnight Bias ORB",
          "Y": "yen week"}
 MAX_OPEN, MAX_STAKE_X, DAY_LOSS = 6, 3.0, 0.05
+TRADED = ("open", "closed", "closed_by_ig")   # statuses of a trade that really went on (3 Dec 2026: a sweep the
+                                             # broker's stop closed did not count, a second sweep followed)
 ONE_A_DAY = ("S", "P", "I")    # overnight sweep, Session Momentum, IBS: one trade a day by rule
 SLIP = 5.0                            # limit price this many points through the quote (a market order that can't run away)
 STATE = os.environ.get("IG_STATE") or ".daybot/ig-{mode}.json"   # one file per mode: a dry run never mixes with demo
@@ -168,6 +170,10 @@ def _state(m, broker):
     return ({"ig": STATE, "capital": CAP_STATE}.get(broker) or BROKERS.get(broker, {}).get("state", CT_STATE)).format(mode=m)
 
 
+def _today():
+    return dt.date.today()          # tests replace it (their trades are dated Nov 2026)
+
+
 def new_account(st, client, broker):
     """A different account behind the same broker (2 Dec 2026: FTMO's free trial ended, a new one started): start a
     fresh state (trades, yen week, start balance); the old account's positions are not ours to manage any more."""
@@ -193,7 +199,7 @@ def load(m, broker="ig"):
 def save(st, m, broker="ig"):
     path = _state(m, broker)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    cut = f"{dt.date.today() - dt.timedelta(days=30):%y%m%d}"
+    cut = f"{_today() - dt.timedelta(days=30):%y%m%d}"
     st["trades"] = {k: v for k, v in st["trades"].items() if v.get("status") == "open" or v.get("day", "999999") >= cut}
     st.pop("_sampled", None)       # one (broker - index) sample per run, not per strategy
     with open(path, "w", encoding="utf-8") as f:
@@ -397,7 +403,7 @@ def _flush(m, stake, now, broker="ig"):
             if t:                                  # already traded (closed / refused): never again
                 continue
             if strat in ONE_A_DAY and any(x.get("strat") == strat and x.get("day") == today and x.get("status") in
-                                          ("open", "closed") for x in st["trades"].values()):
+                                          TRADED for x in st["trades"].values()):
                 # the bot recomputes the day each run; a moved basis can turn today's first sweep into a
                 # different one later (19 Nov 2026: short at 10:00 hit its target, then a 'first' long at 10:45)
                 st["trades"][ref] = dict(strat=strat, side=w["side"], status="second_today", day=today)

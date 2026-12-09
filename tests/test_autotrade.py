@@ -1,3 +1,4 @@
+import datetime as dt
 import pandas as pd
 import pytest
 
@@ -49,6 +50,7 @@ def ig(monkeypatch, tmp_path):
     monkeypatch.setattr(desk.ig, "IG", FakeIG)
     monkeypatch.setattr(at, "STATE", str(tmp_path / "ig-{mode}.json"))
     monkeypatch.setattr(at, "notify", lambda *a: None)
+    monkeypatch.setattr(at, "_today", lambda: dt.date(2026, 11, 4))   # the tests' day, not the real date
     for k in ("IG_API_KEY", "IG_USERNAME", "IG_PASSWORD", "IG_ACCOUNT_ID"):
         monkeypatch.setenv(k, "x")
     monkeypatch.setenv("AUTO_TRADE", "demo")
@@ -266,3 +268,20 @@ def test_retry_skips_when_target_now_reached(ig, monkeypatch):
     at.flush(1000, t("10:00", "2026-12-01"))
     assert len(seen) == 1                            # first try only: the retry quote is 2 points from the target
     assert at.load("demo")["trades"]["S2612011000"]["status"] == "skipped_target_passed"
+
+
+def test_second_sweep_not_opened_after_broker_stop(ig):
+    """3 Dec 2026: the 11:00 short sweep was closed by the broker's stop (status closed_by_ig); the recomputed day later
+    showed a 'first' sweep at 13:45 and it was opened too."""
+    w = dict(ref="S2611041100", side=-1, entry=28000.0, t_in=t("11:00"), stop=28040.0, target=27900.0)
+    at.want("S", [w], 28000.0)
+    at.flush(1000, t("11:01"))
+    ig.book.clear()                                   # the broker's stop closed it
+    at.want("S", [w], 28040.0)
+    at.flush(1000, t("11:06"))
+    assert at.load("demo")["trades"]["S2611041100"]["status"] == "closed_by_ig"
+    n = len([c for c in ig.calls if c[0] == "open"])
+    at.want("S", [dict(ref="S2611041345", side=-1, entry=28000.0, t_in=t("13:45"), stop=28060.0, target=27840.0)], 28000.0)
+    at.flush(1000, t("13:46"))
+    assert len([c for c in ig.calls if c[0] == "open"]) == n
+    assert at.load("demo")["trades"]["S2611041345"]["status"] == "second_today"
