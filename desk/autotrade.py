@@ -423,8 +423,9 @@ def _flush(m, stake, now, broker="ig"):
                 print(f"[{broker}] {ref}: not opened ({why}); next run if still in time")
                 continue
             px = offer if w["side"] == 1 else bid
-            size = size_for(stake, px, step)
-            if size * px > MAX_STAKE_X * stake and size > step:
+            wstake = stake * w.get("x", 1.0)            # IBS 2x / 0.5x by the day's start (round 53b)
+            size = size_for(wstake, px, step)
+            if size * px > MAX_STAKE_X * wstake and size > step:
                 print(f"[{broker}] {ref}: size {size} too big for stake {stake}")
                 continue
             # IG's smallest size (0.2 = about EUR 5,700 of Nasdaq) is bigger than the practice plan's EUR 1,000: the demo
@@ -476,12 +477,13 @@ def _flush(m, stake, now, broker="ig"):
                 fill, deal = px, None
             st["trades"][ref] = dict(strat=strat, side=w["side"], status="open", day=today,
                                      level=fill, size=size, stop=stop, target=tgt, deal=deal, shift=sh,
-                                     opened=str(now), signal=w["entry"], scale=round(stake / (size * px), 4))
+                                     opened=str(now), signal=w["entry"], scale=round(wstake / (size * px), 4))
             say(f"{'BUY' if w['side'] == 1 else 'SHORT'} {NAMES[strat]} at {num(fill)} | {lab}{dry}",
                 f"OPENED: {'bought' if w['side'] == 1 else 'sold short'} {size} US Tech 100 (EUR {size:g} a point) on {lab}.\n"
                 f"Stop {num(stop) if stop is not None else 'none'}, target {num(tgt) if tgt is not None else 'none'}.\n"
                 f"{ref}, signal {age:.0f} min ago."
-                + (f" Minimum size = {size * px / stake:.1f}x the plan's EUR {stake:,.0f}." if size * px > 1.5 * stake else ""),
+                + (f" Size {w['x']:g}x (round 53b)." if w.get("x", 1.0) != 1 else "")
+                + (f" Minimum size = {size * px / wstake:.1f}x the plan's EUR {wstake:,.0f}." if size * px > 1.5 * wstake else ""),
                 ("chart_with_upwards_trend",) if w["side"] == 1 else ("chart_with_downwards_trend",), 4)
     save(st, m, broker)
 

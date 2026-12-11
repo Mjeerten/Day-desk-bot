@@ -232,3 +232,28 @@ def test_half_day_closes_day_trades_at_13():
     assert kinds[0] == "noise_entry" and kinds[-1] == "noise_close" and not still_open
     assert ev[-1]["ts"] == pd.Timestamp("2026-11-27 12:45", tz="America/New_York")
     assert dt.date(2026, 11, 26) in bot.NYSE_HOLIDAYS
+
+
+def test_ibs_size_by_the_days_start():
+    """Round 53b: from IBS_GAP_FROM an IBS buy is 2x when the 9:45 price is above yesterday's close, else 0.5x."""
+    def day(d, first, close_1545):
+        df = ibs_day(d, close_1545)
+        df.iloc[0, df.columns.get_loc("close")] = first           # the 9:30 candle closes at 9:45
+        df["high"] = np.maximum(df.high, df.close)
+        df["low"] = np.minimum(df.low, df.close)
+        return df
+    dec = [dt.date(2026, 12, d) for d in (21, 22, 23, 24)]
+    up = pd.concat([day(dec[0], 100, 100.6), day(dec[1], 100.4, 99.2)])        # starts above 100 -> 2x
+    ev, _ = bot.ibs_events(up, dec[1])
+    assert ev[0]["kind"] == "ibs_entry" and ev[0]["x"] == 2.0
+    down = pd.concat([day(dec[2], 100, 100.6), day(dec[3], 99.6, 99.2)])       # starts below 100 -> 0.5x
+    ev, _ = bot.ibs_events(down, dec[3])
+    assert ev[0]["x"] == 0.5
+    old = [dt.date(2026, 12, d) for d in (14, 15)]                              # before the start date: 1x
+    ev, _ = bot.ibs_events(pd.concat([day(old[0], 100, 100.6), day(old[1], 100.4, 99.2)]), old[1])
+    assert ev[0]["x"] == 1.0
+    ts = pd.Timestamp(dt.datetime.combine(dec[1], dt.time(15, 30)), tz=bot.NY)
+    _, title, body, _ = bot.message(dict(kind="ibs_entry", ts=ts, px=31000.0, ibs=0.1, x=2.0), off=200, fx=1.1, stake=1000)
+    assert title.endswith("(2x)") and "Size 2x the usual" in body and "2000" in body.replace(",", "").replace(" ", "")
+    n, s, ibs = bot.wants([], bot.ibs_events(up, dec[1]), dec[1])
+    assert ibs[0]["x"] == 2.0

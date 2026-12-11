@@ -20,6 +20,8 @@ The rules are exactly the backtested ones (desk/library.py s_noise and s_sweep, 
 - IBS (round 9, desk/ibs.py; held overnight): at 15:45 NY, IBS = (price - day low) / (day high - day low) over the
   9:30-15:45 candles. Below 0.2 = buy at that price. Next session at 15:45: sell if IBS >= 0.2, else keep it.
   No stop and no target (a stop cuts the bounce: round 9). Half days have no 15:45 decision (the trade carries on).
+  Size from 21 Dec 2026 (round 53b): 2x if the 9:45 price was above yesterday's close (gap up, then sold to the low),
+  else 0.5x (IBS_GAP_FROM, IBS_UP_X / IBS_DOWN_X; the want carries x, autotrade scales the stake).
   Missed IBS buys: the IBS BUY message has an 'I missed it' button (posts `<YYYYMMDD>-ibs` to `<NTFY_TOPIC>-taken`);
   buy dates can also go in IBS_MISSED_FILE (journal/ibs_missed.txt). For such a trade the bot sends no keep / sell
   messages, does not say 'you hold an IBS trade', and the Monday dip is not skipped for it.
@@ -77,6 +79,8 @@ UA = {"User-Agent": "Mozilla/5.0"}
 OPEN, LAST_ENTRY, CLOSE = 570, 930, 960  # minutes after midnight NY
 LOOKBACK, RR, NSTOP = 14, 2.5, 0.003  # round 6 tuning: sweep target 2.5R, noise stop 0.3%
 IBS_AT, IBS_MAX = 945, 0.2  # round 9: IBS decided at 15:45 NY, buy below 0.2
+IBS_GAP_FROM = dt.date(2026, 12, 21)   # round 53b: from this day IBS is 2x after a gap up, 0.5x after a gap down
+IBS_UP_X, IBS_DOWN_X = 2.0, 0.5        # gap = the 9:45 price (close of the 9:30 candle) vs yesterday's 16:00 close
 IBS_MISSED_FILE = "journal/ibs_missed.txt"  # NY dates of IBS buys the owner did not take, one per line
 IBS_TAP = re.compile(r"^(\d{8})-ibs$")      # body posted by the IBS BUY message's 'I missed it' button
 DESK_URL = "https://claude.ai/artifact/92JTuBNkJjmGjPX8NTBqHv"  # the Day Desk logbook page (desk/logbook.py)
@@ -228,7 +232,20 @@ def ibs_days(ndx15):
                       "last": pd.Series(r.index, index=r.index).groupby(r.index.date).last()})
     d = d[(d.n >= 20) & (tod(pd.DatetimeIndex(d["last"])) == IBS_AT - 15)]
     d["ibs"] = (d.p - d.l) / (d.h - d.l)
+    full = rth(ndx15)
+    close16 = full.close.groupby(full.index.date).last().shift(1)          # yesterday's (last session's) close
+    first = full.close[tod(full.index) == OPEN]                            # the 9:30 candle's close = the 9:45 price
+    first = pd.Series(first.values, index=first.index.date)
+    d["x"] = [ibs_size(day, first.get(day, np.nan), close16.get(day, np.nan)) for day in d.index]
     return d
+
+
+def ibs_size(day, first, prev_close):
+    """Round 53b: IBS buys after a day that opened higher (9:45 price above yesterday's close) bounce harder: 2x the
+    stake; after a lower start 0.5x. From IBS_GAP_FROM (after the 20 Dec 2026 go-live decision); 1x if unknown."""
+    if day < IBS_GAP_FROM or not (np.isfinite(first) and np.isfinite(prev_close)):
+        return 1.0
+    return IBS_UP_X if first > prev_close else IBS_DOWN_X
 
 
 def ibs_events(ndx15, day):
@@ -243,7 +260,7 @@ def ibs_events(ndx15, day):
         held = (dd, float(d.p[dd]))
     if day not in d.index:
         return [], held
-    e = dict(ts=d["last"][day], px=float(d.p[day]), ibs=float(d.ibs[day]))
+    e = dict(ts=d["last"][day], px=float(d.p[day]), ibs=float(d.ibs[day]), x=float(d.x[day]))
     if held:
         return [dict(e, kind="ibs_hold" if weak[day] else "ibs_exit", since=held[0], entry=held[1])], held
     return ([dict(e, kind="ibs_entry")] if weak[day] else []), held
@@ -318,10 +335,14 @@ def message(e, off, fx, stake):
                 ["white_check_mark" if res > 0 else "x"])
     if e["kind"] == "ibs_entry":
         late = (t + pd.Timedelta(minutes=30)).astimezone(AMS).strftime("%H:%M")
-        return (k, f"IBS BUY {when}",
-                ticket(1, stake) +
+        x = e.get("x", 1.0)
+        size = "" if x == 1 else (
+            f"Size {x:g}x the usual: the day started {'higher' if x > 1 else 'lower'} than yesterday's close "
+            f"({'these bounce harder' if x > 1 else 'these bounce less'}, round 53b).\n")
+        return (k, f"IBS BUY {when}" + (f" ({x:g}x)" if x != 1 else ""),
+                ticket(1, stake * x) +
                 f"BUY US Tech 100 now at market (about {fmt(px, off)}). The Nasdaq is near its low of the day "
-                f"(IBS {e['ibs']:.2f}); it tends to bounce by tomorrow evening.\n"
+                f"(IBS {e['ibs']:.2f}); it tends to bounce by tomorrow evening.\n" + size +
                 f"No stop loss and no take profit: keep it overnight. Tomorrow at about {when} I tell you to sell "
                 f"it or keep it.\nMissed it? You can still buy at market until {late}. After that, skip it and tap "
                 f"'I missed it' below: then no keep / sell messages come for it.",
@@ -687,7 +708,8 @@ def wants(ev, ibs_raw, day):
     kinds = {e["kind"]: e for e in iev}
     if "ibs_entry" in kinds:
         t = kinds["ibs_entry"]["ts"] + fifteen
-        ibs = [dict(ref=at.ref_of("I", t), side=1, entry=kinds["ibs_entry"]["px"], t_in=t, stop=None, target=None)]
+        ibs = [dict(ref=at.ref_of("I", t), side=1, entry=kinds["ibs_entry"]["px"], t_in=t, stop=None, target=None,
+                    x=kinds["ibs_entry"].get("x", 1.0))]
     elif held and "ibs_exit" not in kinds:
         t = pd.Timestamp(dt.datetime.combine(held[0], dt.time(IBS_AT // 60, IBS_AT % 60), NY))
         ibs = [dict(ref=at.ref_of("I", t), side=1, entry=held[1], t_in=t, stop=None, target=None)]

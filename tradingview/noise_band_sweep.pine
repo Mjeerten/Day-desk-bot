@@ -34,6 +34,7 @@ isFomc   = str.contains(fomcDates, str.format_time(time, "yyyy-MM-dd", tz))   //
 var float dayOpen      = na
 var float prevClose    = na
 var float lastRthClose = na
+var float ibStart = na
 // overnight range 18:00-9:30 New York
 inON = startMin >= 1080 or startMin < 570
 var float onH = na
@@ -85,6 +86,7 @@ if firstRTH
         swWins += r > 0 ? 1 : 0
         swPos := 0
     prevClose := lastRthClose
+    ibStart := close   // the 9:30 candle's close = the 9:45 price (IBS size, round 53b)
     dayOpen := open
     swH := onH
     swL := onL
@@ -246,9 +248,10 @@ if swExit
     if swWhy == "22:00 close"
         alert("SWEEP: close the trade now (end of day) at about " + fmt(swExitPx), alert.freq_once_per_bar_close)
 
+ibX = time >= timestamp("America/New_York", 2026, 12, 21, 0, 0) ? (ibStart > prevClose ? 2.0 : 0.5) : 1.0   // round 53b
 if ibBuy
-    label.new(bar_index, low, "IBS BUY\n" + fmt(close) + "\nIBS " + str.tostring(ibsVal, "#.##"), style=label.style_label_up, color=color.navy, textcolor=color.white, size=size.small)
-    alert("IBS: BUY Nasdaq-100 now at about " + fmt(close) + " (close near the day's low). No stop, hold overnight; the next 15:45 New York close decides sell or keep.", alert.freq_once_per_bar_close)
+    label.new(bar_index, low, "IBS BUY " + str.tostring(ibX) + "x\n" + fmt(close) + "\nIBS " + str.tostring(ibsVal, "#.##"), style=label.style_label_up, color=color.navy, textcolor=color.white, size=size.small)
+    alert("IBS: BUY Nasdaq-100 now, size " + str.tostring(ibX) + "x, at about " + fmt(close) + " (close near the day's low). No stop, hold overnight; the next 15:45 New York close decides sell or keep.", alert.freq_once_per_bar_close)
 if ibSell
     label.new(bar_index, high, "IBS SELL\n" + fmt(close), style=label.style_label_down, color=color.navy, textcolor=color.white, size=size.small)
     alert("IBS: SELL (close the overnight trade) now at about " + fmt(close), alert.freq_once_per_bar_close)

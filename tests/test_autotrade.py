@@ -285,3 +285,12 @@ def test_second_sweep_not_opened_after_broker_stop(ig):
     at.flush(1000, t("13:46"))
     assert len([c for c in ig.calls if c[0] == "open"]) == n
     assert at.load("demo")["trades"]["S2611041345"]["status"] == "second_today"
+
+
+def test_ibs_size_multiple_scales_the_order(ig):
+    """Round 53b: an IBS want with x = 2 orders twice the stake (here above IG's minimum)."""
+    at.want("I", [dict(ref="I2611041545", side=1, entry=28000.0, t_in=t("15:45"), stop=None, target=None, x=2.0)], 28000.0)
+    at.flush(20000, t("15:46"))
+    o = [c for c in ig.calls if c[0] == "open"][-1]
+    st = at.load("demo")["trades"]["I2611041545"]
+    assert abs(o[2] * 28300 - 40000) < 28300 * 0.1 and st["scale"] > 0.9
