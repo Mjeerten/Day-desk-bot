@@ -531,7 +531,9 @@ def _report(broker, now):
     eq = float(info.get("balance") or 0) + float(info.get("profitLoss") or 0)
     ny = f"{now.tz_convert('America/New_York'):%y%m%d}"
     prev = [k for k in rep if k < key]
-    ref = rep[max(prev)] if prev else st.get("day", {}).get(ny, eq)   # first report: since the day's first bot run
+    day = st.get("day", {})
+    prague = f"p{now.tz_convert('Europe/Prague'):%y%m%d}"            # FTMO keeps its day start by Prague date
+    ref = rep[max(prev)] if prev else day.get(ny, day.get(prague, eq))   # first report: since the day's first bot run
     day_eur = eq - ref
     pct = day_eur / ref * 100 if ref else 0.0
     opened = [t for t in st["trades"].values() if t.get("status") == "open"] + \

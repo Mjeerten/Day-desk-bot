@@ -1,4 +1,6 @@
 """Daily 23:00 Amsterdam result message (desk/autotrade.report), without network."""
+import datetime as dt
+
 import pandas as pd
 
 from desk import autotrade as at
@@ -16,6 +18,7 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(ig, "IG", Fake)
     monkeypatch.setattr(at, "STATE", str(tmp_path / "ig-{mode}.json"))
     monkeypatch.setattr(at, "enabled", True)
+    monkeypatch.setattr(at, "_today", lambda: dt.date(2026, 11, 11))   # keep the old test trades inside the 30-day prune
     monkeypatch.setattr(at, "mode", lambda b="ig": "demo" if b == "ig" else "off")
     sent = []
     monkeypatch.setattr(at, "notify", lambda title, body, quiet=False, tags=(), prio=3: sent.append((title, body)))
@@ -66,3 +69,13 @@ def test_report_uses_ig_history_with_names(monkeypatch, tmp_path):
     assert title.startswith("-EUR 76.22 (-0.73%) today")
     assert "4 trades (1 won, 3 lost), -EUR 76.22: overnight sweep -EUR 32.28, Session Momentum -EUR 55.02" in body
     assert "noise band -EUR 15.88" in body and "Other" not in body
+
+
+def test_first_report_on_a_fresh_ftmo_account_uses_the_prague_day_start(monkeypatch, tmp_path):
+    sent = setup(monkeypatch, tmp_path)
+    Fake.eq = 10148.64
+    # a new FTMO trial: fresh state, day start stored under the Prague date ('p' key), no earlier report
+    at.save({"day": {"p261217": 10000.0}, "trades": {}}, "demo")
+    at.report(pd.Timestamp("2026-12-17 23:01", tz="Europe/Amsterdam"))
+    assert sent[0][0].startswith("+EUR 148.64 (+1.49%) today")
+    assert "was 10,000.00 at the day's first run" in sent[0][1]
