@@ -61,3 +61,17 @@ def test_no_signal_before_935_and_trail_messages():
               exit=dec["entry"], t_out=None)
     m = sm.messages(dec, st, day, 1000)
     assert [x[0] for x in m] == ["20260818-sm_entry", "20260818-sm_trail2"]
+
+
+def test_out_at_the_bell_not_ten_minutes_later():
+    """17 Dec 2026: the trade only closed once the 15:55 candle was 10 min old (16:11), 133 points after the bell."""
+    f, ndx = market()
+    for day in pd.date_range("2026-08-10", "2026-09-25", freq="B").date:
+        dec = sm.decision(f, ndx, GAP, day, pd.Timestamp(dt.datetime.combine(day, dt.time(9, 46)), tz=NY))
+        if dec is None:
+            continue
+        st = sm.manage(f, dec, day, pd.Timestamp(dt.datetime.combine(day, dt.time(16, 0, 18)), tz=NY))
+        if st["why"] != "stop":
+            assert st["why"] == "close"
+            return
+    raise AssertionError("no day without a stop")

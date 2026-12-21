@@ -50,6 +50,8 @@ SKIP2_RE = re.compile(TS + r"\[\w+\] (.+?): (" + NAME + r") skipped: Price .* al
 KEYS = {"ig": "IG demo", "capital": "Capital.com demo", "capital-live": "Capital.com REAL", "ctrader": "FTMO"}
 BAD_RE = re.compile(TS + r"(.*(?:refused|not checked|problem|Traceback|not opened \((?!market closed)).*)$")
 NY = "America/New_York"
+BUGS = set()                             # explained lines that were bot bugs: an extra trade stays a failure
+DAY_ONLY = {"N", "S", "P", "O"}         # out the same day; IBS / Monday dip can be held over
 
 
 def _broker(label):
@@ -135,6 +137,12 @@ def trades(ev):
             open_.setdefault((e["broker"], e["strat"]), []).append(e)
         elif e["kind"] == "close":
             q = open_.get((e["broker"], e["strat"]))
+            if q and e["strat"] in DAY_ONLY:   # an earlier day's open of a same-day strategy whose close never reached
+                day = _ny(e["utc"])          # the logs (1 Dec): list it apart, don't pair every later close one off
+                while q and _ny(q[0]["utc"]) < day:
+                    o = q.pop(0)
+                    rows.append(dict(opened=o["utc"], side=o["side"], entry=o["price"], broker=o["broker"], strat=o["strat"],
+                                     closed="", how="no close logged", pts=np.nan, eur=np.nan))
             o = q.pop(0) if q else None
             rows.append(dict(opened=o["utc"] if o else "", side=o["side"] if o else np.nan, entry=o["price"] if o else np.nan,
                              broker=e["broker"], strat=e["strat"], closed=e["utc"], how=e["how"], pts=e["pts"], eur=e["eur"]))
@@ -172,8 +180,21 @@ def explained(root):
     p = os.path.join(root, "demo_explained.txt")
     if not os.path.exists(p):
         return set()
-    return {tuple(x.strip() for x in line.split(",")[:3]) for line in open(p, encoding="utf-8")
-            if line.strip() and not line.startswith("#")}
+    rows = [[x.strip() for x in line.split(",", 3)] for line in open(p, encoding="utf-8")
+            if line.strip() and not line.startswith("#")]
+    BUGS.clear()
+    BUGS.update(tuple(r[:3]) for r in rows if len(r) > 3 and r[3].startswith("bot bug"))
+    return {tuple(r[:3]) for r in rows}
+
+
+def _owner(text, labels):
+    """The broker a problem line belongs to: its label ('IG demo:'), else its '[ig] ' prefix; None = every broker."""
+    for x in labels:
+        if x in text:
+            return x.rstrip(":")
+    if m := re.match(r"\[([\w-]+)\] ", text):
+        return KEYS.get(m[1])
+    return None
 
 
 def _ny(utc):
@@ -197,7 +218,7 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
         rep = [e for e in ev if e["kind"] == "day" and e["broker"] == broker]
         rep_days = {f"{pd.Timestamp(e['utc'], tz='UTC').tz_convert(NY):%Y-%m-%d}" for e in rep}
         labels = ("IG demo:", "Capital.com demo:", "Capital.com REAL:", "FTMO")
-        bad = [e for e in ev if e["kind"] == "bad" and (broker in e["text"] or not any(x in e["text"] for x in labels))
+        bad = [e for e in ev if e["kind"] == "bad" and _owner(e["text"], labels) in (broker, None)
                and (_ny(e["utc"]), broker, "-") not in ok_set]     # '-' in demo_explained.txt: that day's problem lines
         skips = {(_ny(e["utc"]), e["broker"], e["strat"]) for e in ev if e["kind"] == "skip"}
         lines.append(f"=== {broker}")
@@ -207,11 +228,14 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
             for r in g.sort_values(["date", "strat", "n"]).itertuples():
                 tag = ""
                 if pd.isna(r.pts_bot) and r.how == r.how:
-                    tag = "EXTRA (bot made no such trade)"
+                    k = (r.date, broker, r.strat)
+                    tag = "gap explained" if k in ok_set and k not in BUGS else "EXTRA (bot made no such trade)"
                 elif r.how != r.how:
                     tag = ("skipped: price already past target / stop" if (r.date, broker, r.strat) in skips
                            else "gap explained" if (r.date, broker, r.strat) in ok_set
                            else "MISSED (bot traded, broker did not)")
+                elif r.how == "no close logged":
+                    tag = "gap explained" if (r.date, broker, r.strat) in ok_set else "NO CLOSE in the logs"
                 elif r.how == "open":
                     tag = ("still open" if not (r.pts_bot == r.pts_bot and r.date < last_bot)
                            else "gap explained" if (r.date, broker, r.strat) in ok_set
@@ -222,7 +246,7 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
                 if tag and not tag.startswith(("still", "gap explained", "skipped")):
                     why.append(tag.split(" ")[0].replace("OPEN", "LEFT OPEN"))
                 rows.append(f"  {r.date} {r.strat}  broker {r.pts:+7.1f}  bot {r.pts_bot:+7.1f}  {tag}".replace("nan", "  -  "))
-            done = g[g.how.notna() & (g.how != "open") & g.pts_bot.notna()]
+            done = g[g.how.notna() & ~g.how.isin(["open", "no close logged"]) & g.pts_bot.notna()]
             keep = np.array([(d, broker, k) not in ok_set for d, k in zip(done.date, done.strat)], dtype=bool)
             done = done[keep]   # explained: out of the week gap (a bool array: an empty list would pick columns)
             diff = (done.pts - done.pts_bot).sum()

@@ -107,3 +107,24 @@ def test_correct_skip_is_not_missed_and_explained_bug_is_cleared():
     cap = w.check(t, bot2, ev, ok, "2026-11-30").split("=== Capital.com demo")[1].split("===")[0]
     assert "problem lines" not in cap and "LEFT" not in cap and "2026-12-01 N" in cap
     assert "2026-12-01 N  broker    +  -    bot   -84.0  gap explained" in cap
+
+
+def test_lost_close_does_not_shift_every_later_pair():
+    """Capital.com 1-18 Dec 2026: the 1 Dec noise trade's close never reached the logs, so every later noise close was
+    paired with the open before it (gaps of 180-490 points). A same-day strategy only pairs with that day's open."""
+    ev = [dict(kind="open", utc="2026-12-01T15:00:00", side=1, strat="N", price=100.0, broker="X"),
+          dict(kind="open", utc="2026-12-03T15:00:00", side=1, strat="N", price=200.0, broker="X"),
+          dict(kind="close", utc="2026-12-03T18:00:00", strat="N", how="stop hit", broker="X", eur=-1.0, pts=-70.0),
+          dict(kind="open", utc="2026-12-07T15:00:00", side=1, strat="I", price=300.0, broker="X"),
+          dict(kind="close", utc="2026-12-08T15:00:00", strat="I", how="CLOSED", broker="X", eur=2.0, pts=20.0)]
+    t = w.trades(ev).set_index("date")
+    assert t.loc["2026-12-01", "how"] == "no close logged"
+    assert t.loc["2026-12-03", "entry"] == 200.0 and t.loc["2026-12-03", "pts"] == -70.0
+    assert t.loc["2026-12-07", "pts"] == 20.0                # IBS is held overnight: still paired
+
+
+def test_problem_line_counts_only_for_its_own_broker():
+    labels = ("IG demo:", "Capital.com demo:", "Capital.com REAL:", "FTMO")
+    assert w._owner("[ig] P2612080935: stop move to 26421.8 refused: HTTP 500", labels) == "IG demo"
+    assert w._owner("[IG] FTMO: order refused: x", labels) == "FTMO"
+    assert w._owner("Traceback (most recent call last):", labels) is None

@@ -66,7 +66,7 @@ def manage(nq5, dec, day, now):
             return dict(stop=st, best=best, exit=st, why="stop", t_out=ts + pd.Timedelta(minutes=5))
         best = max(best, b.close) if s == 1 else min(best, b.close)
         st = max(st, best - TRAIL * risk) if s == 1 else min(st, best + TRAIL * risk)
-    if now >= eod + LAG and len(f):
+    if now >= eod and len(f):      # out at the bell (17 Dec: waiting for the 10-min-old candle closed it at 16:11)
         return dict(stop=st, best=best, exit=float(f.close.iloc[-1]), why="close", t_out=eod)
     return dict(stop=st, best=best, exit=float(f.close.iloc[-1]) if len(f) else e, why="open", t_out=None)
 
