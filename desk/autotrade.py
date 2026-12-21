@@ -247,7 +247,10 @@ def retry_elsewhere(err, broker="ig"):
 
 def flush(stake, now=None):
     """Reconcile with each broker. Never raises: a broker problem must not stop the alerts (they already went out)."""
-    if not enabled or not _wants:
+    if not enabled:
+        return
+    bell_guard(now or pd.Timestamp.now(tz="America/New_York"))
+    if not _wants:
         return
     try:
         for broker, b in BROKERS.items():
@@ -265,6 +268,21 @@ def flush(stake, now=None):
     finally:
         _wants.clear()
         index_now(None)
+
+
+DAY_STRATS = ("N", "S", "P", "O")     # out the same day; IBS, the Monday dip and the yen week are held on purpose
+BELL_GUARD = (15, 120)                # minutes after the close in which a run closes them even without the bot's word
+
+
+def bell_guard(now):
+    """After the close, a day trade must never stay open because the bot had no data (Yahoo late / down) or crashed
+    before saying so: for each same-day strategy the run did not evaluate, want nothing -> its open trades close."""
+    from desk.market_days import close_of
+    now = pd.Timestamp(now).tz_convert("America/New_York")
+    m = now.hour * 60 + now.minute - close_of(now.date())
+    if now.weekday() < 5 and BELL_GUARD[0] <= m <= BELL_GUARD[1]:
+        for k in DAY_STRATS:
+            _wants.setdefault(k, ([], None))
 
 
 def _flush(m, stake, now, broker="ig"):

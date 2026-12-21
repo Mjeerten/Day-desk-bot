@@ -294,3 +294,19 @@ def test_ibs_size_multiple_scales_the_order(ig):
     o = [c for c in ig.calls if c[0] == "open"][-1]
     st = at.load("demo")["trades"]["I2611041545"]
     assert abs(o[2] * 28300 - 40000) < 28300 * 0.1 and st["scale"] > 0.9
+
+
+def test_bell_guard_closes_day_trades_when_the_bot_had_no_data(ig):
+    """No Yahoo candles at 16:00 (or a crash): the run still closes noise / sweep / SM / OB, never IBS."""
+    w = dict(ref="N2611041030", side=1, entry=28000.0, t_in=t("10:30"), stop=28000 * 0.997, target=None)
+    i = dict(ref="I2611041545", side=1, entry=28000.0, t_in=t("15:45"), stop=None, target=None)
+    at.want("N", [w], 28010.0)
+    at.flush(1000, t("10:36"))
+    at.want("N", [w], 28010.0)
+    at.want("I", [i], 28010.0)
+    at.flush(1000, t("15:46"))
+    assert [c[0] for c in ig.calls] == ["open", "open"]
+    at.flush(1000, t("16:05"))                      # too early for the guard: nothing
+    assert len(ig.calls) == 2
+    at.flush(1000, t("16:16"))                      # no wants at all this run (no data): the guard closes the noise trade
+    assert ig.calls[-1][:2] == ("close", "D0") and len(ig.calls) == 3
