@@ -124,7 +124,10 @@ def _run(m, stake, now, broker="ig"):
         stake = B["month_x"] * st.setdefault("month", {}).setdefault(f"{now:%y%m}", eq)
     if "stake_x" in B:                   # prop account (FTMO): a share of its start balance, as its Nasdaq orders
         info = sess.get("accountInfo", {})
-        stake = B["stake_x"] * st.setdefault("start_balance", float(info.get("balance") or 0) + float(info.get("profitLoss") or 0))
+        eq = float(info.get("balance") or 0) + float(info.get("profitLoss") or 0)
+        stake = B["stake_x"] * st.setdefault("start_balance", eq)
+        if B.get("ftmo"):
+            stake *= at.ftmo_scale(eq, st["start_balance"])     # half size once 5 % below the start, as the Nasdaq orders
     mk = ig.market(epic)
     snap, rules, ins = mk["snapshot"], mk["dealingRules"], mk.get("instrument", {})
     bid, offer = float(snap["bid"]), float(snap["offer"])

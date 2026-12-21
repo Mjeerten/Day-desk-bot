@@ -67,7 +67,14 @@ BROKERS["capital-live"] = dict(label="Capital.com REAL", module="desk.capital", 
 SEND = ("demo", "live")               # modes that send orders
 CAP_STATE = os.environ.get("CAPITAL_STATE") or ".daybot/capital-{mode}.json"
 CT_STATE = os.environ.get("CTRADER_STATE") or ".daybot/ctrader-{mode}.json"
-FTMO_MAX_LOSS = 0.08                  # FTMO stops the account at 10 % below the start balance: no new trades below 8 %
+FTMO_MAX_LOSS = 0.09                  # FTMO stops the account at 10 % below the start balance: no new trades below 9 %
+FTMO_HALF_AT, FTMO_HALF_X = 0.05, 0.5 # below 5 % under the start: half size (21 Dec 2026: the old hard stop at 8 % left
+                                      # 6 % of 2019-23 challenge starts stuck; half size below 5 % + stop at 9 % passed them all)
+
+
+def ftmo_scale(bal, start):
+    """Size factor for an FTMO account: 1, or FTMO_HALF_X once equity is FTMO_HALF_AT below the start balance."""
+    return FTMO_HALF_X if start and bal < start * (1 - FTMO_HALF_AT) else 1.0
 
 
 def ftmo_accounts(text=None):
@@ -326,7 +333,9 @@ def _flush(m, stake, now, broker="ig"):
         if stop_why and st.get("halt") != stop_why[:20]:
             st["halt"] = stop_why[:20]
             say(f"{lab}: new trades stopped", stop_why, ("warning",), 4)
-        stake = B["stake_x"] * start
+        stake = B["stake_x"] * start * ftmo_scale(bal, start)
+        if stake < B["stake_x"] * start:
+            print(f"[{broker}] equity {bal:,.0f} more than {FTMO_HALF_AT:.0%} below the start {start:,.0f}: half size")
         day_start = st["day"][dkey]
     else:
         st["day"].setdefault(today, bal)

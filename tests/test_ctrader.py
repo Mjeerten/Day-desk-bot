@@ -220,7 +220,7 @@ def test_ftmo_max_loss_and_target_stop_new_trades(env, tmp_path, capsys):
         autotrade._flush("dry", 1000.0, now, k)
         assert "N2611181000" not in autotrade.load("dry", k)["trades"]
     out = capsys.readouterr().out
-    assert "8% below the start" in out and "profit target 10% reached" in out
+    assert "9% below the start" in out and "profit target 10% reached" in out
 
 
 def test_replaced_token_secret_beats_the_cached_pair(env, tmp_path):
@@ -249,3 +249,15 @@ def test_new_ftmo_account_starts_a_fresh_state(env, tmp_path):
     assert st["start_balance"] == pytest.approx(9974.5)
     autotrade._flush("dry", 1000.0, now, "ctrader")                        # same account next run: kept
     assert autotrade.load("dry", "ctrader")["start_balance"] == pytest.approx(9974.5)
+
+
+def test_ftmo_half_size_once_5_pct_below_the_start(env, tmp_path, capsys):
+    """21 Dec 2026: half size below -5 % instead of a hard stop at -8 % (round 46 re-run: no stuck challenges)."""
+    _two_accounts(env, tmp_path)
+    now = pd.Timestamp("2026-11-18 10:05", tz="America/New_York")
+    autotrade.save({"trades": {}, "day": {}, "start_balance": 10600.0}, "dry", "ctrader-9592")   # equity 9,974.5: -5.9 %
+    _want_noise(now)
+    autotrade._flush("dry", 1000.0, now, "ctrader-9592")
+    t = autotrade.load("dry", "ctrader-9592")["trades"]["N2611181000"]
+    assert 0 < t["size"] <= 0.07 and "half size" in capsys.readouterr().out
+    assert autotrade.ftmo_scale(9600, 10000) == 1.0 and autotrade.ftmo_scale(9400, 10000) == 0.5
