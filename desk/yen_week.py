@@ -41,6 +41,7 @@ SLIP_PCT = 0.0002                 # limit price 0.02 % (about 3 pips) through th
 LEV = 2.0                         # round 44c: 2x the stake = most profit at a desk worst drop of ~-30 % (the owner 13 Nov; 1.5x ~-25 %)
 USD_EUR = 0.86                    # for sizing and the 'about' amounts only; the 23:00 report uses IG's own amounts
 NAME = "yen week"
+FX_SHUT = {"12-25", "01-01"}      # no FX dealing at the brokers (a Friday then: out on Thursday)
 
 
 def _at(monday, wd_t):
@@ -53,6 +54,8 @@ def target(now):
     now = pd.Timestamp(now).tz_convert(NY)
     monday = (now - pd.Timedelta(days=now.weekday())).date()
     buy, flip, out = _at(monday, BUY_AT), _at(monday, FLIP_AT), _at(monday, OUT_AT)
+    if f"{out:%m-%d}" in FX_SHUT:         # Friday 25 Dec / 1 Jan: brokers' FX is shut, close Thursday 16:45 instead
+        out -= pd.Timedelta(days=1)
     if buy <= now < flip:
         return 1, f"Y{monday:%y%m%d}L", buy
     if flip <= now < out:

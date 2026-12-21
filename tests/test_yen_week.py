@@ -214,3 +214,12 @@ def test_size_guard(cap, monkeypatch):
     monkeypatch.setattr(FakeCap, "market", lambda self, e: dict(real(self, e), dealingRules={"minDealSize": {"value": 100000}}))
     yw.run(1000, t("2026-11-16 02:16"))                       # a 100,000-dollar minimum is far too big: refused
     assert cap.calls == [] and "problem" in cap.sent[-1][0]
+
+
+def test_out_on_thursday_when_friday_is_christmas_or_new_year():
+    import pandas as pd
+    from desk import yen_week as y
+    assert y.target(pd.Timestamp("2026-12-24 16:44", tz="America/New_York"))[0] == -1
+    assert y.target(pd.Timestamp("2026-12-24 16:46", tz="America/New_York"))[0] == 0
+    assert y.target(pd.Timestamp("2026-12-31 17:00", tz="America/New_York"))[0] == 0
+    assert y.target(pd.Timestamp("2026-12-18 16:00", tz="America/New_York"))[0] == -1     # a normal Friday
