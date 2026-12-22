@@ -320,6 +320,15 @@ def check():
             print(f"  balance {t.get('balance', 0) / dig:,.2f}, leverage 1:{t.get('leverageInCents', 0) / 100:g}, "
                   f"account type {t.get('accountType', '?')}")
             syms = s.symbols(acc)
+            names = {x["symbolId"]: x.get("symbolName") for x in syms}
+            pos = s.ask(PT["reconcile"], {"ctidTraderAccountId": acc}, PT["reconcile_res"]).get("position", [])
+            print(f"  {len(pos)} open position(s)")
+            for p in pos:                 # read-only: what is open now, with the stop the broker holds
+                td = p.get("tradeData", {})
+                at = time.strftime("%d %b %H:%M UTC", time.gmtime(td.get("openTimestamp", 0) / 1000))
+                print(f"    OPEN {'BUY' if td.get('tradeSide') == 1 else 'SELL'} {td.get('volume', 0) / 100:g} "
+                      f"{names.get(td.get('symbolId'), '?')} at {p.get('price')} since {at}, stop {p.get('stopLoss')}, "
+                      f"target {p.get('takeProfit')}, label {td.get('label', '')}")
             hits = [x for x in syms if any(k in x.get("symbolName", "").upper().replace(".", " ").replace("_", " ")
                                            for k in NASDAQ + YEN)]
             print(f"  {len(syms)} symbols; matches: " + ", ".join(f"{x['symbolName']} (id {x['symbolId']})" for x in hits))
