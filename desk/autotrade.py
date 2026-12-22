@@ -218,6 +218,8 @@ def save(st, m, broker="ig"):
 def notify(title, body, quiet=False, tags=("robot",), prio=3):
     """ntfy message. Opens / closes go out at priority 4 (louder, shown on top) with an emoji tag; the money result is in
     the title, which the phone shows in bold (Markdown in the body only renders in ntfy's web app)."""
+    if "FTMO" in title:                # that account is in dollars (its sizes and results too)
+        title, body = title.replace("EUR ", "USD "), body.replace("EUR ", "USD ")
     topic = os.environ.get("NTFY_TOPIC", "")
     print(f"[{'CAP' if 'Capital' in title else 'IG'}] {title}: {body}")
     if topic and not quiet:

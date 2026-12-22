@@ -139,3 +139,15 @@ def test_paper_only_sweep_is_not_missed():
         bot = pd.DataFrame(dict(date=[day] * 2, strat=["P", "S"], side=[1, -1], pts=[-328.4, 368.0]))
         bot["n"] = 0
         assert ("MISSED" in str(w.check(x, bot, ev))) == missed
+
+
+def test_ftmo_messages_are_in_dollars(capsys, monkeypatch):
+    """The FTMO account is in dollars: the message says USD and the check still reads it."""
+    from desk import autotrade as at
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    at.notify("-EUR 1.02 | noise band CLOSED | FTMO 10k", "Result -EUR 1.02 (-8.5 points).\nSold")
+    at.notify("-EUR 1.02 | noise band CLOSED | IG demo", "Result -EUR 1.02 (-8.5 points).\nSold")
+    ln = [x for x in capsys.readouterr().out.splitlines() if "Result" in x]
+    assert "-USD 1.02 | noise band CLOSED | FTMO 10k" in ln[0] and "EUR" not in ln[0] and "-EUR 1.02" in ln[1]
+    ev = w.parse("\n".join("2026-12-23T15:01:34.1Z " + x for x in ln))
+    assert [(e["kind"], e["broker"], e["eur"]) for e in ev] == [("close", "FTMO 10k", -1.02), ("close", "IG demo", -1.02)]

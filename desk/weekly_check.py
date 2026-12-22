@@ -40,8 +40,8 @@ CODES = {"noise band": "N", "overnight sweep": "S", "IBS": "I", "Monday dip": "M
 NAME = "|".join(sorted(map(re.escape, CODES), key=len, reverse=True))
 TS = r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S*\s+"
 OPEN_RE = re.compile(TS + r"\[\w+\] (BUY|SHORT) (" + NAME + r") at ([\d ]+\.?\d*) \| (.+?): OPENED")
-CLOSE_RE = re.compile(TS + r"\[\w+\] [-+]EUR [\d.]+(?: \(about\))? \| (" + NAME + r") (.+?) \| (.+?): Result (?:about )?"
-                      r"([-+])EUR ([\d.]+) \(([-+][\d.]+) points\)")
+CLOSE_RE = re.compile(TS + r"\[\w+\] [-+](?:EUR|USD) [\d.]+(?: \(about\))? \| (" + NAME + r") (.+?) \| (.+?): Result (?:about )?"
+                      r"([-+])(?:EUR|USD) ([\d.]+) \(([-+][\d.]+) points\)")
 DAY_RE = re.compile(TS + r"\[\w+\] .*today \| (.+?): Day result")
 YEN_RE = re.compile(TS + r".*yen week CLOSED \| (.+?): (.*)$")
 # a correct skip: the price had already passed the target / stop when the order would go out (1 Dec: FTMO's sweep)
