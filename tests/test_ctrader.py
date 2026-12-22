@@ -208,7 +208,7 @@ def test_two_ftmo_accounts_each_own_size_and_state(env, tmp_path):
     autotrade._flush("dry", 1000.0, now, "ctrader-9592")
     autotrade._flush("dry", 1000.0, now, "ctrader-8811")
     a, b = autotrade.load("dry", "ctrader-9592"), autotrade.load("dry", "ctrader-8811")
-    assert a["trades"]["N2611181000"]["size"] == 0.12 and b["trades"]["N2611181000"]["size"] == 0.18
+    assert a["trades"]["N2611181000"]["size"] == 0.12 and b["trades"]["N2611181000"]["size"] == 0.22   # 0.5 x 0.40 / 0.33 (challenge)
 
 
 def test_ftmo_max_loss_and_target_stop_new_trades(env, tmp_path, capsys):
@@ -261,3 +261,12 @@ def test_ftmo_half_size_once_5_pct_below_the_start(env, tmp_path, capsys):
     t = autotrade.load("dry", "ctrader-9592")["trades"]["N2611181000"]
     assert 0 < t["size"] <= 0.07 and "half size" in capsys.readouterr().out
     assert autotrade.ftmo_scale(9600, 10000) == 1.0 and autotrade.ftmo_scale(9400, 10000) == 0.5
+
+
+def test_ftmo_size_follows_what_may_still_be_lost():
+    """Challenge / verification: 0.40x at the start, 0.45x at most, 0.20x at -5 %; a funded account keeps the old rule."""
+    x = lambda bal, target=0.10: round(0.33 * autotrade.ftmo_scale(bal, 10000, target), 3)
+    assert [x(b) for b in (10000, 9988, 10100, 10125, 10900)] == [0.4, 0.395, 0.44, 0.45, 0.45]
+    assert [x(b) for b in (9800, 9500, 9100, 8900)] == [0.32, 0.2, 0.1, 0.1]
+    assert x(10000, 0.05) == 0.4 and x(10000, 0) == 0.33 and x(9400, 0) == 0.165
+    assert autotrade.ftmo_scale(5, 0, 0.1) == 1.0

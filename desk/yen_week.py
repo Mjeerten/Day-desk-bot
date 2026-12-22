@@ -133,7 +133,7 @@ def _run(m, stake, now, broker="ig"):
         eq = float(info.get("balance") or 0) + float(info.get("profitLoss") or 0)
         stake = B["stake_x"] * st.setdefault("start_balance", eq)
         if B.get("ftmo"):
-            stake *= at.ftmo_scale(eq, st["start_balance"])     # half size once 5 % below the start, as the Nasdaq orders
+            stake *= at.ftmo_scale(eq, st["start_balance"], B.get("target"))     # same size rule as the Nasdaq orders
     mk = ig.market(epic)
     snap, rules, ins = mk["snapshot"], mk["dealingRules"], mk.get("instrument", {})
     bid, offer = float(snap["bid"]), float(snap["offer"])
