@@ -5,12 +5,17 @@ Proof: the busiest minute (9:30 / 8:30 news), the Friday close, and Binance's BT
 import pandas as pd
 
 NY = "America/New_York"
+FIRST_UK = pd.Timestamp("2019-01-01")      # the 2010-2018 files switch on the American dates, 2019 on the European ones
 
 
 def to_ny(naive):
     """HistData's timestamps (no zone) -> true New York time (NaT where the hour does not exist / is ambiguous)."""
-    ix = pd.DatetimeIndex(naive) + pd.Timedelta(hours=5)
-    return ix.tz_localize("Europe/London", ambiguous="NaT", nonexistent="NaT").tz_convert(NY)
+    raw = pd.DatetimeIndex(naive)
+    uk = (raw + pd.Timedelta(hours=5)).tz_localize("Europe/London", ambiguous="NaT", nonexistent="NaT").tz_convert(NY)
+    if len(raw) == 0 or raw.max() >= FIRST_UK and raw.min() >= FIRST_UK:
+        return uk
+    us = raw.tz_localize(NY, ambiguous="NaT", nonexistent="NaT")      # files up to 2018: plain New York time (round 59)
+    return pd.DatetimeIndex(us.where(raw < FIRST_UK, uk))
 
 
 def repair(df):

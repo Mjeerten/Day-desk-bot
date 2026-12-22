@@ -128,3 +128,14 @@ def test_problem_line_counts_only_for_its_own_broker():
     assert w._owner("[ig] P2612080935: stop move to 26421.8 refused: HTTP 500", labels) == "IG demo"
     assert w._owner("[IG] FTMO: order refused: x", labels) == "FTMO"
     assert w._owner("Traceback (most recent call last):", labels) is None
+
+
+def test_paper_only_sweep_is_not_missed():
+    """From 23 Dec 2026 the bot's sweep has no broker trade: not MISSED; before that day it still is."""
+    ev = w.parse(LOG)
+    t = w.trades(ev)
+    for day, missed in (("2026-12-23", False), ("2026-12-22", True)):
+        x = t[t.strat == "P"].assign(date=day)
+        bot = pd.DataFrame(dict(date=[day] * 2, strat=["P", "S"], side=[1, -1], pts=[-328.4, 368.0]))
+        bot["n"] = 0
+        assert ("MISSED" in str(w.check(x, bot, ev))) == missed

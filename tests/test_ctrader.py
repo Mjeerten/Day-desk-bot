@@ -171,11 +171,11 @@ def test_yen_week_on_ftmo(env, tmp_path):
     env.delenv("YEN_TRADE", raising=False)
     yw.run(1000, pd.Timestamp("2026-11-16 02:16", tz="America/New_York"))
     o = [m for m in ws.sent if m["payloadType"] == PT["new_order"]][0]["payload"]
-    # 2 x (0.33 x 9,974.50 start balance) / 0.86 = USD 7,655 -> 8,000 (steps of 1,000); volume in cents; no stop
-    assert o["symbolId"] == 4 and o["tradeSide"] == 1 and o["volume"] == 800000 and "relativeStopLoss" not in o
+    # 1 x (0.33 x 9,974.50 start balance), a dollar account = USD 3,292 -> 3,000 (steps of 1,000); volume in cents; no stop
+    assert o["symbolId"] == 4 and o["tradeSide"] == 1 and o["volume"] == 300000 and "relativeStopLoss" not in o
     assert o["label"] == "Y261116L" and sent[0].startswith("BUY USD/JPY") and sent[0].endswith("| FTMO")
     st = autotrade.load("demo", "ctrader")
-    assert st["yen"]["Y261116L"]["status"] == "open" and st["yen"]["Y261116L"]["size"] == 8000
+    assert st["yen"]["Y261116L"]["status"] == "open" and st["yen"]["Y261116L"]["size"] == 3000
 
 
 def test_ftmo_accounts_parse():

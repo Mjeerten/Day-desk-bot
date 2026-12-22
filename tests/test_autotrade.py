@@ -8,6 +8,13 @@ from desk import bot
 NY = "America/New_York"
 
 
+@pytest.fixture(autouse=True)
+def sweep_orders_on(monkeypatch, request):
+    """The sweep's order handling stays tested although it is paper only since 22 Dec 2026."""
+    if request.node.name != "test_sweep_is_paper_only":
+        monkeypatch.setattr(at, "PAPER_ONLY", ())
+
+
 class FakeIG:
     min_size = 0.01
     book = {}
@@ -310,3 +317,20 @@ def test_bell_guard_closes_day_trades_when_the_bot_had_no_data(ig):
     assert len(ig.calls) == 2
     at.flush(1000, t("16:16"))                      # no wants at all this run (no data): the guard closes the noise trade
     assert ig.calls[-1][:2] == ("close", "D0") and len(ig.calls) == 3
+
+
+def test_sweep_is_paper_only(ig, monkeypatch):
+    """22 Dec 2026 (round 59): no new sweep order; the noise band still trades; an open sweep is still closed."""
+    w = dict(ref="S2611040945", side=1, entry=28000.0, t_in=t("09:45"), stop=27900.0, target=28400.0)
+    at.want("S", [w], 28000.0)
+    at.want("N", [dict(ref="N2611040945", side=1, entry=28000.0, t_in=t("09:45"), stop=27916.0, target=None)], 28000.0)
+    at.flush(1000, t("09:46"))
+    assert [c[5].split("-")[0] for c in ig.calls if c[0] == "open"] == ["N2611040945"]
+    with monkeypatch.context() as m:                       # one opened before the change
+        m.setattr(at, "PAPER_ONLY", ())
+        at.want("S", [w], 28000.0)
+        at.flush(1000, t("09:47"))
+    n = len(ig.calls)
+    at.want("S", [], 28000.0)
+    at.flush(1000, t("10:01"))
+    assert [c[0] for c in ig.calls[n:]] == ["close"]

@@ -42,6 +42,8 @@ MAX_OPEN, MAX_STAKE_X, DAY_LOSS = 6, 3.0, 0.05
 TRADED = ("open", "closed", "closed_by_ig")   # statuses of a trade that really went on (3 Dec 2026: a sweep the
                                              # broker's stop closed did not count, a second sweep followed)
 ONE_A_DAY = ("S", "P", "I")    # overnight sweep, Session Momentum, IBS: one trade a day by rule
+PAPER_ONLY = ("S",)            # no new orders (22 Dec 2026, round 59: the sweep loses on 2011-18, 2019+ is mostly 2020); the
+                                # bot still logs it on paper (paper_desk.csv); a trade already open is managed to its end
 SLIP = 5.0                            # limit price this many points through the quote (a market order that can't run away)
 STATE = os.environ.get("IG_STATE") or ".daybot/ig-{mode}.json"   # one file per mode: a dry run never mixes with demo
 
@@ -428,6 +430,9 @@ def _flush(m, stake, now, broker="ig"):
                         print(f"[{broker}] {ref}: stop moved {old:.1f} -> {new:.1f}")   # no phone message (the owner, 11 Nov)
                 continue
             if t:                                  # already traded (closed / refused): never again
+                continue
+            if strat in PAPER_ONLY:
+                print(f"[{broker}] {ref}: {NAMES[strat]} is paper only, no order")
                 continue
             if strat in ONE_A_DAY and any(x.get("strat") == strat and x.get("day") == today and x.get("status") in
                                           TRADED for x in st["trades"].values()):

@@ -50,6 +50,7 @@ SKIP2_RE = re.compile(TS + r"\[\w+\] (.+?): (" + NAME + r") skipped: Price .* al
 KEYS = {"ig": "IG demo", "capital": "Capital.com demo", "capital-live": "Capital.com REAL", "ctrader": "FTMO"}
 BAD_RE = re.compile(TS + r"(.*(?:refused|not checked|problem|Traceback|not opened \((?!market closed)).*)$")
 NY = "America/New_York"
+PAPER_FROM = {"S": "2026-12-23"}          # from this day the sweep is paper only (autotrade.PAPER_ONLY): no broker trade expected
 BUGS = set()                             # explained lines that were bot bugs: an extra trade stays a failure
 DAY_ONLY = {"N", "S", "P", "O"}         # out the same day; IBS / Monday dip can be held over
 
@@ -205,7 +206,7 @@ def check(t, bot, ev, ok_set=frozenset(), since=START):
     """Report text: per broker per week the matched trades and the verdict."""
     t = t[(t.date >= since) & (t.strat.isin(list(CODES.values())))].copy()
     t["n"] = t.groupby(["broker", "date", "strat"]).cumcount()
-    bot = bot[bot.date >= since]
+    bot = bot[(bot.date >= since) & ~(bot.date >= bot.strat.map(PAPER_FROM).fillna("9999"))]
     last_bot = bot.date.max() if len(bot) else since
     lines = [f"Demo brokers vs the bot, from {since} (trade gap {TRADE_GAP:.0f} pts, week gap {WEEK_GAP:.0f} pts)", ""]
     days_all = sorted({d for d in bot.date} | {d for d in t.date})

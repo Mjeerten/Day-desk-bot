@@ -7,10 +7,10 @@ Rule (New York time):
   - Friday 16:45: close (nothing held over the weekend)
   No stop, no target (as tested). Backtest at these times: +7.9 / +12.9 %/yr at 1x (2019-23 / 2024+), every year since
   2019 up, worst week -3.6 %, worst drop -10 %. Round 44c (final optimization): yen crosses, baskets, other times, stops,
-  Fed-week / volatility filters do not beat it on both periods; only the size changes (2x, the owner).
+  Fed-week / volatility filters do not beat it on both periods; only the size changed (2x; back to 1x on 22 Dec 2026, round 59).
 A missed run: the next run does it, if the buy is at most LATE_H hours late (the short too); a close is never too late.
 Size: LEV x the plan's stake (desk/plan.py) worth of dollars, at least the broker's minimum (IG trades its minimum 0.2 and
-records 'scale' like the Nasdaq trades; Capital.com and cTrader size in dollars, so they trade the full 2x; FTMO's stake = CTRADER_SIZE x its start balance
+records 'scale' like the Nasdaq trades; Capital.com and cTrader size in dollars, so they trade the full size; FTMO's stake = CTRADER_SIZE x its start balance
 like its Nasdaq orders). IG orders: fill-or-kill
 limit SLIP_PCT through the quote, like desk/autotrade.py; Capital.com: market orders (no fill-or-kill there).
 Switches: AUTO_TRADE (IG) / CAPITAL_TRADE (Capital.com) / CTRADER_TRADE (FTMO), off | dry | demo as the Nasdaq orders, and YEN_TRADE=off to stop
@@ -38,10 +38,16 @@ FLIP_AT = (2, dt.time(16, 45))    # Wednesday 16:45 NY
 OUT_AT = (4, dt.time(16, 45))     # Friday 16:45 NY
 LATE_H = 10                       # hours a buy / short may still be opened after its time (round 44b: Mon 09:00 / Thu 02:00 fine)
 SLIP_PCT = 0.0002                 # limit price 0.02 % (about 3 pips) through the quote
-LEV = 2.0                         # round 44c: 2x the stake = most profit at a desk worst drop of ~-30 % (the owner 13 Nov; 1.5x ~-25 %)
+LEV = 1.0                         # 1x the stake since 22 Dec 2026 (the owner): round 59, 2013 would have cost -47 % at the old 2x
 USD_EUR = 0.86                    # for sizing and the 'about' amounts only; the 23:00 report uses IG's own amounts
+USD_ACCOUNTS = ("ctrader",)       # the FTMO account is in dollars: no conversion (until 22 Dec 2026 it traded ~15 % too big)
 NAME = "yen week"
 FX_SHUT = {"12-25", "01-01"}      # no FX dealing at the brokers (a Friday then: out on Thursday)
+
+
+def to_acc(broker):
+    """Dollars -> the account's currency."""
+    return 1.0 if broker.split("-")[0] in USD_ACCOUNTS else USD_EUR
 
 
 def _at(monday, wd_t):
@@ -107,7 +113,7 @@ def _run(m, stake, now, broker="ig"):
     import importlib
     B = at.BROKERS[broker]
     mod = importlib.import_module(B["module"])
-    is_ig = broker == "ig"
+    is_ig, fx = broker == "ig", to_acc(broker)
     epic, lab = {"ig": EPIC, "capital": CAP_EPIC}.get(broker.split("-")[0], CT_EPIC), B["label"]   # ctrader-<account>: FTMO
     quiet = not is_ig and m == "dry"
     dry = " (dry run)" if m == "dry" else ""
@@ -160,7 +166,7 @@ def _run(m, stake, now, broker="ig"):
         else:
             exit_ = bid if t["side"] == 1 else offer
         pct = t["side"] * (exit_ / t["level"] - 1) * 100
-        eur = pct / 100 * t["size"] * contract * USD_EUR
+        eur = pct / 100 * t["size"] * contract * fx
         t.update(status="closed", exit=exit_, closed=str(now), pct=round(pct, 3), eur=round(eur, 2))
         at.notify(f"{at.money(eur)} (about) | {NAME} CLOSED | {lab}{dry}",
                   f"{'Sold' if t['side'] == 1 else 'Bought back'} USD/JPY at {exit_:g} "
@@ -177,8 +183,8 @@ def _run(m, stake, now, broker="ig"):
                       "no new order until it is closed.", quiet)
             return at.save(st, m, broker)
         px = offer if side == 1 else bid
-        size = max(step, round(LEV * stake / USD_EUR / contract / step) * step)
-        if size * contract * USD_EUR > 4 * LEV * stake + 3000:    # a misread contract size must never send a huge order
+        size = max(step, round(LEV * stake / fx / contract / step) * step)
+        if size * contract * fx > 4 * LEV * stake + 3000:    # a misread contract size must never send a huge order
             raise RuntimeError(f"size {size} x {contract} looks too big for a EUR {stake:.0f} stake: not sent")
         size = round(size, 4)
         lvl = px * (1 + SLIP_PCT) if side == 1 else px * (1 - SLIP_PCT)
@@ -193,7 +199,7 @@ def _run(m, stake, now, broker="ig"):
             fill, deal = px, None
         usd = size * contract
         yen[ref] = dict(side=side, status="open", day=f"{now:%y%m%d}", level=fill, size=size, deal=deal,
-                        opened=str(now), scale=round(LEV * stake / (usd * USD_EUR), 4))
+                        opened=str(now), scale=round(LEV * stake / (usd * fx), 4))
         nxt = "Wednesday 16:45 NY (22:45 Amsterdam): flip to short" if side == 1 else \
             "Friday 16:45 NY (22:45 Amsterdam): close"
         at.notify(f"{'BUY' if side == 1 else 'SHORT'} USD/JPY {NAME} at {fill:g} | {lab}{dry}",

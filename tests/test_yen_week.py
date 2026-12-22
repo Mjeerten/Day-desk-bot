@@ -119,8 +119,8 @@ def test_closed_market_dry_and_off(ig, monkeypatch):
 
 
 def test_bigger_stake_sizes_up(ig):
-    yw.run(5000, t("2026-11-16 02:16"))                 # 2 x EUR 5,000 / 0.86 / 10,000 = 1.16 -> 1.2 (steps of 0.2)
-    assert ig.calls[0][2] == 1.2
+    yw.run(5000, t("2026-11-16 02:16"))                 # 1 x EUR 5,000 / 0.86 / 10,000 = 0.58 -> 0.6 (steps of 0.2)
+    assert ig.calls[0][2] == 0.6
 
 
 def test_report_names_yen(monkeypatch):
@@ -187,16 +187,16 @@ def cap(monkeypatch, tmp_path):
 
 def test_capital_week(cap):
     yw.run(1000, t("2026-11-16 02:16"))
-    # dollars: 2 x EUR 1,000 / 0.86 = USD 2,326 -> 2,300 (steps of 100); market order, no stop / target
-    assert cap.calls[0] == ("open", "BUY", 2300, None, None)
+    # dollars: 1 x EUR 1,000 / 0.86 = USD 1,163 -> 1,200 (steps of 100); market order, no stop / target
+    assert cap.calls[0] == ("open", "BUY", 1200, None, None)
     assert cap.sent[0][0].endswith("| Capital.com demo") and cap.sent[0][1] is False
     yw.run(1000, t("2026-11-18 16:46"))
-    assert cap.calls[1] == ("close", "C0") and cap.calls[2][:3] == ("open", "SELL", 2300)
+    assert cap.calls[1] == ("close", "C0") and cap.calls[2][:3] == ("open", "SELL", 1200)
     yw.run(1000, t("2026-11-20 16:46"))
     assert cap.calls[3] == ("close", "C2") and len(cap.calls) == 4
     st = at.load("demo", "capital")
     assert [v["status"] for v in st["yen"].values()] == ["closed", "closed"]
-    assert st["yen"]["Y261116L"]["eur"] == pytest.approx((156.0 / 155.12 - 1) * 2300 * yw.USD_EUR, abs=0.01)
+    assert st["yen"]["Y261116L"]["eur"] == pytest.approx((156.0 / 155.12 - 1) * 1200 * yw.USD_EUR, abs=0.01)
 
 
 def test_capital_dry_is_quiet_and_stray_blocks(cap, monkeypatch):
