@@ -20,8 +20,8 @@ The rules are exactly the backtested ones (desk/library.py s_noise and s_sweep, 
 - IBS (round 9, desk/ibs.py; held overnight): at 15:45 NY, IBS = (price - day low) / (day high - day low) over the
   9:30-15:45 candles. Below 0.2 = buy at that price. Next session at 15:45: sell if IBS >= 0.2, else keep it.
   No stop and no target (a stop cuts the bounce: round 9). Half days have no 15:45 decision (the trade carries on).
-  Size from 21 Dec 2026 (round 53b): 2x if the 9:45 price was above yesterday's close (gap up, then sold to the low),
-  else 0.5x (IBS_GAP_FROM, IBS_UP_X / IBS_DOWN_X; the want carries x, autotrade scales the stake).
+  Size always 1x. (Round 53b's 2x after a gap up / 0.5x after a gap down was live 21-22 Dec 2026 and taken out again: its
+  2019-23 gain was a clock error in the data. IBS_UP_X / IBS_DOWN_X = 1 switch it off; the want still carries x.)
   Missed IBS buys: the IBS BUY message has an 'I missed it' button (posts `<YYYYMMDD>-ibs` to `<NTFY_TOPIC>-taken`);
   buy dates can also go in IBS_MISSED_FILE (journal/ibs_missed.txt). For such a trade the bot sends no keep / sell
   messages, does not say 'you hold an IBS trade', and the Monday dip is not skipped for it.
@@ -79,8 +79,8 @@ UA = {"User-Agent": "Mozilla/5.0"}
 OPEN, LAST_ENTRY, CLOSE = 570, 930, 960  # minutes after midnight NY
 LOOKBACK, RR, NSTOP = 14, 2.5, 0.003  # round 6 tuning: sweep target 2.5R, noise stop 0.3%
 IBS_AT, IBS_MAX = 945, 0.2  # round 9: IBS decided at 15:45 NY, buy below 0.2
-IBS_GAP_FROM = dt.date(2026, 12, 21)   # round 53b: from this day IBS is 2x after a gap up, 0.5x after a gap down
-IBS_UP_X, IBS_DOWN_X = 2.0, 0.5        # gap = the 9:45 price (close of the 9:30 candle) vs yesterday's 16:00 close
+IBS_GAP_FROM = dt.date(2026, 12, 21)   # round 53b sizing by the day's start, switched off 22 Dec 2026 (1x / 1x)
+IBS_UP_X, IBS_DOWN_X = 1.0, 1.0        # gap = the 9:45 price (close of the 9:30 candle) vs yesterday's 16:00 close
 IBS_MISSED_FILE = "journal/ibs_missed.txt"  # NY dates of IBS buys the owner did not take, one per line
 IBS_TAP = re.compile(r"^(\d{8})-ibs$")      # body posted by the IBS BUY message's 'I missed it' button
 DESK_URL = "https://claude.ai/artifact/92JTuBNkJjmGjPX8NTBqHv"  # the Day Desk logbook page (desk/logbook.py)
@@ -241,8 +241,8 @@ def ibs_days(ndx15):
 
 
 def ibs_size(day, first, prev_close):
-    """Round 53b: IBS buys after a day that opened higher (9:45 price above yesterday's close) bounce harder: 2x the
-    stake; after a lower start 0.5x. From IBS_GAP_FROM (after the 20 Dec 2026 go-live decision); 1x if unknown."""
+    """Size by the day's start (9:45 price vs yesterday's close), round 53b. Off since 22 Dec 2026: both sizes are 1x
+    (did not hold on 2019-23 once the data's clock was right, BACKTEST.md 'Clock error')."""
     if day < IBS_GAP_FROM or not (np.isfinite(first) and np.isfinite(prev_close)):
         return 1.0
     return IBS_UP_X if first > prev_close else IBS_DOWN_X

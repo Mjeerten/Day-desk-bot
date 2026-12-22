@@ -234,8 +234,16 @@ def test_half_day_closes_day_trades_at_13():
     assert dt.date(2026, 11, 26) in bot.NYSE_HOLIDAYS
 
 
-def test_ibs_size_by_the_days_start():
-    """Round 53b: from IBS_GAP_FROM an IBS buy is 2x when the 9:45 price is above yesterday's close, else 0.5x."""
+def test_ibs_is_always_1x():
+    """Round 53b's sizing was taken out on 22 Dec 2026."""
+    d = dt.date(2026, 12, 23)
+    assert bot.ibs_size(d, 101.0, 100.0) == bot.ibs_size(d, 99.0, 100.0) == 1.0
+
+
+def test_ibs_size_by_the_days_start(monkeypatch):
+    """The switched-off mechanism of round 53b still works when the two sizes are set."""
+    monkeypatch.setattr(bot, "IBS_UP_X", 2.0)
+    monkeypatch.setattr(bot, "IBS_DOWN_X", 0.5)
     def day(d, first, close_1545):
         df = ibs_day(d, close_1545)
         df.iloc[0, df.columns.get_loc("close")] = first           # the 9:30 candle closes at 9:45

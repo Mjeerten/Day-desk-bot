@@ -52,6 +52,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
+
+from desk.histclock import to_ny
 from numpy.lib.stride_tricks import sliding_window_view
 
 from desk import round13 as r13
@@ -87,8 +89,7 @@ def build(raw, sym, out):
                         df.index = pd.to_datetime(t, unit="ms", utc=True).tz_convert(NY)
                     else:
                         df = pd.read_csv(f, sep=";", header=None, names=["t", "open", "high", "low", "close", "vol"])
-                        df.index = pd.to_datetime(df.t, format="%Y%m%d %H%M%S").dt.tz_localize(
-                            NY, ambiguous="NaT", nonexistent="NaT")
+                        df.index = to_ny(pd.to_datetime(df.t, format="%Y%m%d %H%M%S"))
                         df = df[df.index.notna()]
                     frames.append(df[["open", "high", "low", "close", "vol"]])
     df = pd.concat(frames).sort_index()
