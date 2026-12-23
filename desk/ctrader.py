@@ -341,11 +341,37 @@ def check():
                           f"max {r.get('maxVolume', 0) / 100:g}, trading mode {r.get('tradingMode', 'ENABLED')}, "
                           f"swap long {r.get('swapLong')} short {r.get('swapShort')}, stop distance {r.get('slDistance')} "
                           f"(set in {r.get('distanceSetIn')}), trading hours {len(r.get('schedule', []))} blocks")
+                    quotes(s, acc, r)
         except Exception as e:
             print(f"  error: {e}")
         finally:
             s.close()
     return 0
+
+
+def quotes(s, acc, r, secs=12):
+    """Read-only: every price message for this symbol in `secs` seconds and the last 1-minute bar (23 Dec 2026: USDJPY read as CLOSED)."""
+    sid, got, t0 = r["symbolId"], [], time.time()
+    s.send(PT["sub_spots"], {"ctidTraderAccountId": acc, "symbolId": [sid]})
+    while time.time() - t0 < secs:
+        try:
+            s.ws.settimeout(max(1.0, secs - (time.time() - t0)))
+            m = json.loads(s.ws.recv())
+        except websocket.WebSocketTimeoutException:
+            break
+        p = m.get("payload", {})
+        if m.get("payloadType") == PT["spot"] and p.get("symbolId") == sid:
+            got.append((round(time.time() - t0, 1), p.get("bid"), p.get("ask")))
+        elif m.get("payloadType") in (PT["error"], PT["common_error"], PT["sub_spots_res"]):
+            got.append((round(time.time() - t0, 1), "answer", p.get("errorCode", "ok")))
+    s.send(PT["unsub_spots"], {"ctidTraderAccountId": acc, "symbolId": [sid]})
+    now = int(time.time() * 1000)
+    tb = s.ask(PT["trendbars"], {"ctidTraderAccountId": acc, "symbolId": sid, "period": 1, "fromTimestamp": now - 4 * 86400000,
+                                 "toTimestamp": now}, PT["trendbars_res"]).get("trendbar", [])
+    last = time.strftime("%d %b %H:%M UTC", time.gmtime(tb[-1].get("utcTimestampInMinutes", 0) * 60)) if tb else "none"
+    print(f"      prices in {secs} s: {len(got)} messages, first {got[:4]}; last 1-minute bar {last}; "
+          f"hours (seconds of the week, {r.get('scheduleTimeZone')}): {[(b.get('startSecond'), b.get('endSecond')) for b in r.get('schedule', [])]}; "
+          f"holidays {[(h.get('name'), h.get('holidayDate'), h.get('startSecond'), h.get('endSecond')) for h in r.get('holiday', [])][:6]}")
 
 
 def main():
