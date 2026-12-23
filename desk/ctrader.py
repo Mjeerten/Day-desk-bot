@@ -399,7 +399,9 @@ def quotes(s, acc, r, secs=12):
     last = time.strftime("%d %b %H:%M UTC", time.gmtime(tb[-1].get("utcTimestampInMinutes", 0) * 60)) if tb else "none"
     print(f"      prices in {secs} s: {len(got)} messages, first {got[:4]}; last 1-minute bar {last}; "
           f"hours (seconds of the week, {r.get('scheduleTimeZone')}): {[(b.get('startSecond'), b.get('endSecond')) for b in r.get('schedule', [])]}; "
-          f"open now by those hours: {hours_open(r)}")
+          f"open now by those hours: {hours_open(r)}; on 24 Dec 2026 at 17:00 / 19:00 / 21:46 UTC: "
+          f"{[hours_open(r, x) for x in (1798131600, 1798138800, 1798148760)]}; holidays "
+          f"{[(h.get('holidayDate'), h.get('startSecond'), h.get('endSecond'), h.get('scheduleTimeZone'), h.get('isRecurring')) for h in r.get('holiday', []) if h.get('holidayDate', 0) > now / 864e5 - 2]}")
 
 
 def main():
