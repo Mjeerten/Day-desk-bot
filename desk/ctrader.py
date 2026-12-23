@@ -140,6 +140,31 @@ def _load_tokens():
     return tok
 
 
+def hours_open(r, now=None):
+    """Is this symbol inside its trading hours now (cTrader: seconds of the week from Sunday 00:00 in the symbol's time zone; holidays per
+    day)? Without hours in the answer: True (the broker refuses an order on a shut market)."""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+    if not r.get("schedule"):
+        return True
+    utc = datetime.fromtimestamp(time.time() if now is None else now, ZoneInfo("UTC"))
+    t = utc.astimezone(ZoneInfo(r.get("scheduleTimeZone") or "UTC"))
+    sec = (t.isoweekday() % 7) * 86400 + t.hour * 3600 + t.minute * 60 + t.second
+    if not any(b.get("startSecond", 0) <= sec < b.get("endSecond", 0) for b in r["schedule"]):
+        return False
+    for h in r.get("holiday", []):
+        try:
+            z = utc.astimezone(ZoneInfo(h.get("scheduleTimeZone") or r.get("scheduleTimeZone") or "UTC"))
+        except Exception:  # noqa: unknown zone name
+            z = t
+        d = date.fromordinal(date(1970, 1, 1).toordinal() + int(h.get("holidayDate", 0)))
+        same = (d.month, d.day) == (z.month, z.day) if h.get("isRecurring") else d == z.date()
+        s, a, b = z.hour * 3600 + z.minute * 60 + z.second, h.get("startSecond", 0), h.get("endSecond", 0) or 86400
+        if same and a <= s <= b:
+            return False
+    return True
+
+
 class FTMO:
     """The cTrader account (FTMO, or a cTrader demo) in the shape desk/autotrade.py expects from a broker client."""
 
@@ -210,10 +235,12 @@ class FTMO:
         sid = r["symbolId"]
         bid = ask = None
         try:
-            self.c.ask(PT["sub_spots"], {"ctidTraderAccountId": self.acc, "symbolId": [sid]}, PT["sub_spots_res"])
+            # the latest price often comes BEFORE the answer to the subscription: never skip it (23 Dec 2026, a quiet USD/JPY
+            # read as CLOSED because only that first price came)
+            self.c.send(PT["sub_spots"], {"ctidTraderAccountId": self.acc, "symbolId": [sid]})
             t0 = time.time()
             while time.time() - t0 < 8 and (bid is None or ask is None):
-                p = self.c.wait(PT["spot"], ok=lambda p: p.get("symbolId") == sid, secs=8)
+                p = self.c.wait(PT["spot"], ok=lambda p: p.get("symbolId") == sid, secs=max(.1, 8 - (time.time() - t0)))
                 bid = p["bid"] / P5 if p.get("bid") else bid
                 ask = p["ask"] / P5 if p.get("ask") else ask
         except TimeoutError:
@@ -223,7 +250,8 @@ class FTMO:
                 self.c.send(PT["unsub_spots"], {"ctidTraderAccountId": self.acc, "symbolId": [sid]})
             except Exception:  # noqa
                 pass
-        status = "TRADEABLE" if bid and ask and r.get("tradingMode", 0) == 0 else "CLOSED"
+        # a shut market also sends its last price: open = inside the symbol's trading hours and not a holiday
+        status = "TRADEABLE" if bid and ask and r.get("tradingMode", 0) == 0 and hours_open(r) else "CLOSED"
         if not (bid and ask):             # no live quotes (market shut): last 1-minute close
             now = int(time.time() * 1000)
             tb = self.c.ask(PT["trendbars"], {"ctidTraderAccountId": self.acc, "symbolId": sid, "period": 1,
@@ -371,7 +399,7 @@ def quotes(s, acc, r, secs=12):
     last = time.strftime("%d %b %H:%M UTC", time.gmtime(tb[-1].get("utcTimestampInMinutes", 0) * 60)) if tb else "none"
     print(f"      prices in {secs} s: {len(got)} messages, first {got[:4]}; last 1-minute bar {last}; "
           f"hours (seconds of the week, {r.get('scheduleTimeZone')}): {[(b.get('startSecond'), b.get('endSecond')) for b in r.get('schedule', [])]}; "
-          f"holidays {[(h.get('name'), h.get('holidayDate'), h.get('startSecond'), h.get('endSecond')) for h in r.get('holiday', [])][:6]}")
+          f"open now by those hours: {hours_open(r)}")
 
 
 def main():

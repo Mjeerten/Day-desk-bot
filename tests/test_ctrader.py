@@ -178,6 +178,33 @@ def test_yen_week_on_ftmo(env, tmp_path):
     assert st["yen"]["Y261116L"]["status"] == "open" and st["yen"]["Y261116L"]["size"] == 3000
 
 
+def test_first_price_before_the_answer(env):
+    """23 Dec 2026: the only price of a quiet market came before the subscription's answer and was thrown away."""
+    class Quiet(YenWS):
+        def send(self, raw):
+            super().send(raw)
+            if json.loads(raw)["payloadType"] == PT["sub_spots"]:
+                self.out[-2:] = self.out[-2:][::-1]          # price first, then the answer; no further prices
+    ws = Quiet(accounts=[{"ctidTraderAccountId": 9592, "isLive": True, "brokerTitleShort": "FTMO Platform"}])
+    env.setattr(ctrader.websocket, "create_connection", lambda url, timeout=20: ws)
+    f = ctrader.FTMO()
+    f.login()
+    s = f.market("USDJPY")["snapshot"]
+    assert s["marketStatus"] == "TRADEABLE" and s["bid"] == 155.10
+
+
+def test_hours_open():
+    ts = lambda x: pd.Timestamp(x, tz="UTC").timestamp()
+    yen = {"scheduleTimeZone": "Europe/Bucharest", "schedule": [dict(startSecond=a, endSecond=b) for a, b in
+           ((86700, 172500), (173100, 258900), (259500, 345300), (345900, 431700), (432300, 518100))],
+           "holiday": [dict(holidayDate=20811, startSecond=79200, endSecond=86399), dict(holidayDate=20812, startSecond=0, endSecond=79199)]}
+    o = lambda x: ctrader.hours_open(yen, ts(x))
+    assert o("2026-12-23 21:46") and o("2026-12-23 22:16")          # Wednesday flip; after the nightly break
+    assert not o("2026-12-23 21:58") and not o("2026-12-19 12:00")   # nightly break; Saturday
+    assert o("2026-12-24 15:00") and not o("2026-12-24 20:30") and not o("2026-12-25 12:00")   # closed for Christmas
+    assert ctrader.hours_open({})
+
+
 def test_ftmo_accounts_parse():
     a = autotrade.ftmo_accounts("1111=10k:0.33:10, 4567=100k:0.25:5,99=:")
     assert a[0] == dict(account="1111", name="10k", size=0.33, target=0.10)
